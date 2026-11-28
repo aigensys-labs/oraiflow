@@ -1853,6 +1853,7 @@ def test_open_transfer_does_not_block_unrelated_read_only_request():
     from services.agent_runtime.agent import _start_explicit_transfer_workflow
     from services.agent_runtime.transfer_replay_store import (
         clear_transfer_replay_store,
+        get_transfer_draft_request,
         reserve_transfer_draft_request,
         update_transfer_draft_request,
     )
