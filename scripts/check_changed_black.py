@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""Check Black formatting for changed Python lines in the current CI event."""
+"""Check Black formatting for changed Python files in the current CI event."""
 
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 from pathlib import Path
 
 ZERO_SHA = "0" * 40
-_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
 def _git(*arguments: str) -> str:
@@ -41,83 +39,39 @@ def _revision_range() -> str | None:
             )
             return None
         return f"{before_sha}..{head_sha}"
-    print(f"::notice::Black changed-line check is not configured for {event_name!r} events")
+    print(f"::notice::Black check is not configured for {event_name!r} events")
     return None
 
 
-def _changed_line_ranges(diff_text: str) -> dict[str, list[tuple[int, int]]]:
-    """Extract inclusive, context-expanded new-file ranges from a zero-context diff."""
-    ranges: dict[str, list[tuple[int, int]]] = {}
-    current_path: str | None = None
-    for line in diff_text.splitlines():
-        if line.startswith("+++ b/"):
-            current_path = line[6:]
-            continue
-        match = _HUNK_RE.match(line)
-        if match and current_path:
-            start = int(match.group(1))
-            count = int(match.group(2) or "1")
-            if count == 0:
-                continue
-            # Include one surrounding line so Black can format a statement whose
-            # syntax spans a hunk boundary. Black may expand farther when needed.
-            ranges.setdefault(current_path, []).append((max(1, start - 1), start + count))
-
-    merged: dict[str, list[tuple[int, int]]] = {}
-    for path, file_ranges in ranges.items():
-        ordered = sorted(file_ranges)
-        combined: list[list[int]] = []
-        for start, end in ordered:
-            if combined and start <= combined[-1][1] + 1:
-                combined[-1][1] = max(combined[-1][1], end)
-            else:
-                combined.append([start, end])
-        merged[path] = [(start, end) for start, end in combined]
-    return merged
-
-
 def main() -> int:
-    """Run Black in check-only mode for each changed Python file/range."""
+    """Run Black in check-only mode for each changed Python file."""
     try:
         revision_range = _revision_range()
         if revision_range is None:
             return 0
-        diff_text = _git(
-            "diff",
-            "--no-ext-diff",
-            "--unified=0",
-            "--diff-filter=ACMRT",
-            revision_range,
-            "--",
-            "*.py",
-        )
-        ranges_by_file = _changed_line_ranges(diff_text)
-        added_files = set(
-            _git(
+        changed_files = sorted(
+            path
+            for path in _git(
                 "diff",
                 "--name-only",
-                "--diff-filter=A",
+                "--diff-filter=ACMRT",
                 revision_range,
                 "--",
                 "*.py",
             ).splitlines()
+            if Path(path).is_file()
         )
     except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
-        print(f"::error::Unable to determine changed Python lines: {exc}")
+        print(f"::error::Unable to determine changed Python files: {exc}")
         return 2
 
-    changed_files = sorted(path for path in ranges_by_file if Path(path).is_file())
     if not changed_files:
-        print("No added or modified Python lines; Black check is not required for this change.")
+        print("No added or modified Python files; Black check is not required.")
         return 0
 
-    print(f"Checking Black formatting in changed lines across {len(changed_files)} Python file(s).")
+    print(f"Checking Black formatting across {len(changed_files)} Python file(s).")
     for path in changed_files:
-        command = ["uv", "run", "--locked", "black", "--check", "--diff"]
-        if path not in added_files:
-            for start, end in ranges_by_file[path]:
-                command.extend(["--line-ranges", f"{start}-{end}"])
-        command.append(path)
+        command = ["uv", "run", "--locked", "black", "--check", "--diff", path]
         result = subprocess.run(command, check=False)
         if result.returncode:
             return result.returncode
