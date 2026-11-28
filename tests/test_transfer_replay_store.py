@@ -4,6 +4,7 @@ from services.agent_runtime.transfer_replay_store import (
     clear_transfer_replay_store,
     get_active_transfer_draft,
     get_transfer_draft_request,
+    mark_transfer_draft_pending_ack_emitted,
     reserve_transfer_draft_request,
     update_transfer_draft_request,
 )
@@ -34,6 +35,7 @@ def test_concurrent_replays_reserve_only_one_draft_action_per_turn():
     assert stored["workflow_id"] == workflow["workflow_id"]
     assert stored["action_id"] == workflow["action_id"]
     assert stored["status"] == "pending"
+    assert stored["pending_ack_emitted"] is False
     clear_transfer_replay_store()
 
 
@@ -116,4 +118,41 @@ def test_capacity_pressure_does_not_evict_active_draft_reservations(monkeypatch)
     assert reserve_transfer_draft_request("thread-2", "turn-2", second)[0]
     assert get_transfer_draft_request("thread-1", "turn-1")["workflow_id"] == "trf-first"
     assert get_transfer_draft_request("thread-2", "turn-2")["workflow_id"] == "trf-second"
+    clear_transfer_replay_store()
+
+
+def test_pending_acknowledgement_marker_survives_open_receipt_transition():
+    clear_transfer_replay_store()
+    workflow = _workflow()
+    assert reserve_transfer_draft_request("thread-1", "turn-pending", workflow)[0]
+
+    notified = mark_transfer_draft_pending_ack_emitted("thread-1", "turn-pending")
+    assert notified is not None
+    assert notified["status"] == "pending"
+    assert notified["pending_ack_emitted"] is True
+
+    opened_workflow = {**workflow, "stage": "DRAFT_OPENED"}
+    opened = update_transfer_draft_request(
+        "thread-1",
+        "turn-pending",
+        opened_workflow,
+        "open",
+    )
+    assert opened["status"] == "open"
+    assert opened["pending_ack_emitted"] is True
+    clear_transfer_replay_store()
+
+
+def test_marking_pending_ack_does_not_regress_a_concurrently_open_reservation():
+    clear_transfer_replay_store()
+    workflow = _workflow()
+    assert reserve_transfer_draft_request("thread-1", "turn-1", workflow)[0]
+
+    opened_workflow = {**workflow, "stage": "DRAFT_OPENED"}
+    update_transfer_draft_request("thread-1", "turn-1", opened_workflow, "open")
+    latest = mark_transfer_draft_pending_ack_emitted("thread-1", "turn-1")
+
+    assert latest is not None
+    assert latest["status"] == "open"
+    assert latest["pending_ack_emitted"] is False
     clear_transfer_replay_store()

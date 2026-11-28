@@ -63,6 +63,7 @@ from services.agent_runtime.frontend_receipts import transfer_draft_receipt_mess
 from services.agent_runtime.transfer_replay_store import (
     get_active_transfer_draft,
     get_transfer_draft_request,
+    mark_transfer_draft_pending_ack_emitted,
     reserve_transfer_draft_request,
     update_transfer_draft_request,
 )
@@ -2500,6 +2501,26 @@ def _transfer_replay_response(
         )
 
     if status == "pending":
+        # Persist that this exact reservation has already produced a pending
+        # acknowledgement. AG-UI may omit that assistant message from its next
+        # transcript, so the ledger must retain the chronology when the browser
+        # receipt arrives later.
+        latest_record = mark_transfer_draft_pending_ack_emitted(
+            str(record.get("thread_id", "")),
+            str(record.get("turn_id", "")),
+        )
+        if latest_record is not None:
+            latest_status = str(latest_record.get("status", "pending")).casefold()
+            if latest_status != "pending":
+                # Another continuation may have verified a terminal receipt
+                # after this caller took its snapshot. Honor the newer state;
+                # marking the notice must never move that lifecycle backwards.
+                return _transfer_replay_response(
+                    latest_record,
+                    context,
+                    messages,
+                )
+            record = latest_record
         pending = _workflow_message(
             "The transfer draft request is already in progress. I'm waiting for the browser to confirm it; "
             "I won't open another draft. No payment has been submitted.",
@@ -3025,15 +3046,29 @@ def _handle_transfer_workflow(
         )
         current_status = str(stored_request.get("status", "pending")).casefold()
         if previous_status == "pending" and current_status == "open":
-            # The first correlated receipt completes the pending action. Do
-            # not route it through the generic replay response, which is for
-            # later duplicates and correctly says the draft is already open.
+            # The first correlated receipt completes the pending action. If an
+            # earlier AG-UI continuation already emitted the stable pending
+            # acknowledgement, the browser may have opened the draft before
+            # this delayed receipt reached the Agent. Reflect that chronology
+            # without changing the at-most-once action reservation.
             workflow = dict(stored_request.get("workflow") or {})
             action_id = str(stored_request.get("action_id") or workflow.get("action_id") or "")
-            content = (
-                "Your editable transfer draft is open. You can review or close it; "
-                "nothing has been previewed, approved or submitted."
+            pending_message_id = f"oraiflow-transfer-draft-pending:{action_id}"
+            pending_ack_was_emitted = bool(stored_request.get("pending_ack_emitted", False)) or any(
+                message_type(message) == "ai"
+                and str(message_value(message, "id", "") or "") == pending_message_id
+                for message in messages
             )
+            if pending_ack_was_emitted:
+                content = (
+                    "Your editable transfer draft is already open. I won't open another one. "
+                    "Nothing has been previewed, approved or submitted."
+                )
+            else:
+                content = (
+                    "Your editable transfer draft is open. You can review or close it; "
+                    "nothing has been previewed, approved or submitted."
+                )
             receipt = {
                 "capability_id": "frontend.transfer.prepare_draft",
                 "workflow_id": str(workflow.get("workflow_id", "")),

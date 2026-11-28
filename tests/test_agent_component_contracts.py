@@ -1763,7 +1763,9 @@ def test_transfer_replay_ledger_holds_same_turn_when_agui_drops_workflow_metadat
         assert "won't open another draft" in response.content.casefold()
         pending_ids.add(response.id)
     assert pending_ids == {f"oraiflow-transfer-draft-pending:{workflow['action_id']}"}
-    assert get_transfer_draft_request("thread-lucas-ledger", request.id)["status"] == "pending"
+    pending_record = get_transfer_draft_request("thread-lucas-ledger", request.id)
+    assert pending_record["status"] == "pending"
+    assert pending_record["pending_ack_emitted"] is True
 
     # The exact browser lifecycle context is sufficient to terminalize the
     # reservation even if the historical ToolMessage was not reconstructed.

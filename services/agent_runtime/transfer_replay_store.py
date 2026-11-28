@@ -128,6 +128,7 @@ def reserve_transfer_draft_request(
             "workflow_id": workflow_id,
             "action_id": action_id,
             "status": "pending",
+            "pending_ack_emitted": False,
             "updated_at": now,
         }
         _RECORDS[key] = record
@@ -141,7 +142,7 @@ def update_transfer_draft_request(
     workflow: dict[str, Any],
     status: str,
 ) -> dict[str, Any]:
-    """Update a matching reservation from a verified browser receipt/context."""
+    """Update a reservation from a verified receipt/context, preserving its pending notice."""
     key = _identity(thread_id, turn_id)
     workflow_id = str(workflow.get("workflow_id", ""))
     action_id = str(workflow.get("action_id", ""))
@@ -158,6 +159,9 @@ def update_transfer_draft_request(
             existing.get("workflow_id") != workflow_id or existing.get("action_id") != action_id
         ):
             raise ValueError("Transfer lifecycle update does not match the reserved action")
+        pending_notice = False
+        if existing is not None:
+            pending_notice = bool(existing.get("pending_ack_emitted", False))
         record = {
             "thread_id": str(thread_id or "__default__"),
             "turn_id": key[1],
@@ -165,11 +169,37 @@ def update_transfer_draft_request(
             "workflow_id": workflow_id,
             "action_id": action_id,
             "status": normalized,
+            "pending_ack_emitted": pending_notice,
             "updated_at": now,
         }
         _RECORDS[key] = record
         _RECORDS.move_to_end(key)
         _prune(now)
+        return deepcopy(record)
+
+
+def mark_transfer_draft_pending_ack_emitted(
+    thread_id: str,
+    turn_id: str,
+) -> dict[str, Any] | None:
+    """Record a pending acknowledgement without changing lifecycle status.
+
+    This is metadata-only and atomic so a stale pending response cannot
+    overwrite a concurrently verified open/closed/accepted receipt.
+    """
+    key = _identity(thread_id, turn_id)
+    if not key[1]:
+        return None
+    now = monotonic()
+    with _LOCK:
+        _prune(now)
+        record = _RECORDS.get(key)
+        if record is None:
+            return None
+        if str(record.get("status", "")).casefold() == "pending":
+            record["pending_ack_emitted"] = True
+            record["updated_at"] = now
+        _RECORDS.move_to_end(key)
         return deepcopy(record)
 
 
