@@ -99,5 +99,11 @@ open. Closed or accepted actions cannot be reopened by a delayed replay.
 
 These protections are defense in depth: stable server-side IDs, a correlated
 application-context lifecycle receipt, a one-shot browser receipt cache and a
-terminal assistant acknowledgement. Draft preparation remains separate from
-preview, approval, SCA and payment submission.
+terminal assistant acknowledgement. The Agent Runtime also holds a process-local
+idempotency reservation keyed by the stable Agent Turn ID. Pending/open reservations
+are retained until an exact browser lifecycle receipt is observed; they are not
+evicted merely to satisfy the terminal-history cache limit. The Docker Compose
+demo runs one Agent Runtime worker. A multi-worker or replicated deployment must
+replace this process-local reservation with shared durable idempotency storage
+before scaling out. Draft preparation remains separate from preview, approval,
+SCA and payment submission.

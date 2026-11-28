@@ -4,7 +4,6 @@ This module provides explanatory text only. Navigation remains a separate
 registered frontend capability, and data access remains behind authenticated
 banking capabilities.
 """
-
 from __future__ import annotations
 
 import re
@@ -20,44 +19,40 @@ def workspace_catalogue() -> dict[str, dict[str, Any]]:
 
 
 def workspace_explanation_message(workspace_id: str) -> str | None:
-    """Build one workspace explanation exclusively from registered metadata."""
+    """Build a short, registry-backed explanation suitable for chat."""
     workspace = workspace_catalogue().get(str(workspace_id or "").strip())
     if not isinstance(workspace, dict):
         return None
-    features = workspace.get("features", [])
+    purpose = str(workspace.get("purpose", "")).strip().rstrip(".")
+    value = str(workspace.get("value", "")).strip().rstrip(".")
     limitations = workspace.get("limitations", [])
-    feature_text = "\n".join(f"• {item}" for item in features if str(item).strip())
-    limitation_text = "\n".join(f"• {item}" for item in limitations if str(item).strip())
-    sections = [
-        f"**{workspace_id}**",
-        str(workspace.get("purpose", "")).strip(),
-        "**How it helps**\n" + str(workspace.get("value", "")).strip(),
-    ]
-    if feature_text:
-        sections.append("**What you can find there**\n" + feature_text)
-    if limitation_text:
-        sections.append("**A few boundaries**\n" + limitation_text)
-    return "\n\n".join(section for section in sections if section.strip())
+    # Keep one material boundary only. The full feature/limitation catalogue
+    # remains available in the workspace UI and documentation.
+    boundary = next(
+        (str(item).strip().rstrip(".") for item in limitations if str(item).strip()),
+        "",
+    )
+    parts = [f"**{workspace_id}** — {purpose}.", value + "." if value else ""]
+    if boundary:
+        parts.append(boundary + ".")
+    return " ".join(part for part in parts if part).strip()
 
 
 def workspace_catalogue_overview_message() -> str:
-    """Build a concise guide to every registered workspace/tab."""
-    workspaces = workspace_catalogue()
-    lines = ["Here’s a guide to the ORAIflow workspaces:"]
-    for workspace_id, workspace in workspaces.items():
-        if not isinstance(workspace, dict):
-            continue
-        purpose = str(workspace.get("purpose", "")).strip()
-        value = str(workspace.get("value", "")).strip()
-        if purpose or value:
-            lines.append(f"**{workspace_id}** — {purpose} {value}".strip())
-    lines.append(
-        "I can explain any workspace in more detail. When you ask about your own balances, "
-        "transactions or financial indicators, I use the relevant authenticated, read-only data "
-        "capability. Explanations do not navigate or move money; payment preparation and approval "
-        "remain separate controlled steps."
+    """List registered workspaces briefly and invite one focused follow-up."""
+    names = [name for name, item in workspace_catalogue().items() if isinstance(item, dict)]
+    if not names:
+        return "I can help you explore ORAIflow. Which area would you like to understand?"
+    if len(names) == 1:
+        catalogue = names[0]
+    elif len(names) == 2:
+        catalogue = f"{names[0]} and {names[1]}"
+    else:
+        catalogue = ", ".join(names[:-1]) + f", and {names[-1]}"
+    return (
+        f"ORAIflow includes {catalogue}. Ask me to explain an area or help you open it. "
+        "Personal financial details come from verified records."
     )
-    return "\n\n".join(lines)
 
 
 _EXPLANATION_FORM = re.compile(
@@ -84,12 +79,7 @@ def _workspace_aliases() -> dict[str, str]:
 
 
 def _registered_explanation_cue_matches(value: str) -> bool:
-    cues = (
-        get_registry()
-        .get("application_policy", {})
-        .get("navigation", {})
-        .get("explanation_cues", [])
-    )
+    cues = get_registry().get("application_policy", {}).get("navigation", {}).get("explanation_cues", [])
     normalised = " ".join(re.sub(r"[^a-z0-9]+", " ", value.casefold()).split())
     for cue in cues:
         cue_value = " ".join(re.sub(r"[^a-z0-9]+", " ", str(cue).casefold()).split())
@@ -151,27 +141,19 @@ def workspace_explanation_for_request(text: str) -> str | None:
         # Avoid turning “what are my accounts?” or “what are my cards?” into
         # page descriptions. A page-purpose cue or a “tell me about/explain”
         # form makes the customer's explanatory intent clear.
-        explicit_explain = bool(
-            re.search(r"\b(?:explain|describe|tell\s+me\s+(?:more\s+)?about)\b", value)
-        )
-        has_context = bool(
-            _EXPLANATION_CONTEXT.search(value)
-        ) or _registered_explanation_cue_matches(value)
+        explicit_explain = bool(re.search(r"\b(?:explain|describe|tell\s+me\s+(?:more\s+)?about)\b", value))
+        has_context = bool(_EXPLANATION_CONTEXT.search(value)) or _registered_explanation_cue_matches(value)
         # Generic purpose questions such as "what is Academy?" are valid
         # workspace explanations. Resolve the noun against registered aliases
         # rather than requiring the customer to know the word "workspace".
-        simple_purpose_question = bool(
-            re.fullmatch(
-                rf"\s*(?:what\s+is|what(?:'|’)s|tell\s+me\s+about)\s+(?:the\s+)?{re.escape(alias_value)}(?:\s+(?:workspace|tab|page))?\s*[?!.]*\s*",
-                value,
-            )
-        )
-        purpose_question = bool(
-            re.search(
-                rf"(?<![a-z0-9]){re.escape(alias_value)}\s+(?:is\s+for|for\s+what)(?![a-z0-9])",
-                value,
-            )
-        )
+        simple_purpose_question = bool(re.fullmatch(
+            rf"\s*(?:what\s+is|what(?:'|’)s|tell\s+me\s+about)\s+(?:the\s+)?{re.escape(alias_value)}(?:\s+(?:workspace|tab|page))?\s*[?!.]*\s*",
+            value,
+        ))
+        purpose_question = bool(re.search(
+            rf"(?<![a-z0-9]){re.escape(alias_value)}\s+(?:is\s+for|for\s+what)(?![a-z0-9])",
+            value,
+        ))
         if not (explicit_explain or has_context or simple_purpose_question or purpose_question):
             continue
         return workspace_explanation_message(workspace_id)
@@ -186,8 +168,7 @@ def workspace_help_for_request(text: str) -> str | None:
     overview_phrases = policy.get("all_workspaces_phrases", [])
     if _ALL_WORKSPACES_REQUEST.search(value) or any(
         " ".join(re.sub(r"[^a-z0-9]+", " ", str(phrase).casefold()).split()) in normalised
-        for phrase in overview_phrases
-        if str(phrase).strip()
+        for phrase in overview_phrases if str(phrase).strip()
     ):
         return workspace_catalogue_overview_message()
     return workspace_explanation_for_request(value)

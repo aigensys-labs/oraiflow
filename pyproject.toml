@@ -1,6 +1,6 @@
 [project]
 name = "oraiflow"
-version = "0.7.10"
+version = "0.7.26"
 description = "Synthetic-data reference framework for agent-assisted financial workflows."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -37,8 +37,8 @@ dependencies = [
   "langchain-anthropic>=0.3,<2",
   "mcp>=1.30,<2",
   "temporalio>=1.9,<2",
-  "ag-ui-langgraph>=0.0.1,<1",
-  "copilotkit>=0.1.78,<0.2",
+  "ag-ui-langgraph>=0.0.42,<1",
+  "copilotkit>=0.1.97,<0.2",
   "jsonschema>=4.23,<5",
 ]
 
@@ -51,7 +51,7 @@ dev = [
 ]
 
 [tool.uv]
-# ORAIflow Core is an executable multi-service application, not a PyPI library.
+# ORAIflow is an executable multi-service demo; uv manages its environment without installing the repository root.
 # uv manages its environment and dependencies without installing the repository
 # root as a distributable Python package.
 package = false

@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0.0",
   "policy_id": "oraiflow.default",
-  "revision": 1,
-  "description": "Human-configurable routing policy for the ORAIflow Agent. OCCF remains authoritative for intent, capability, schema, presentation and authority contracts.",
+  "revision": 3,
+  "description": "Human-configurable routing and contextual-resolution policy. OCCF remains authoritative for intent, capability, schema, presentation and authority contracts.",
   "pre_assessment_routes": [
     {
       "id": "academy_personal_data",
@@ -152,5 +152,152 @@
     "enforce_behavior": "apply_only_explicit_calibrated_dimension_thresholds",
     "low_confidence_behavior": "clarify_targeted_missing_information",
     "confidence_grants_authority": false
+  },
+  "conversation_resolution": {
+    "deterministic_confidence_threshold": 0.99,
+    "use_existing_interpretation_call": true,
+    "model_decisions_grant_authority": false,
+    "profiles": [
+      {
+        "profile_id": "assistant_offer",
+        "context_types": [
+          "assistant_offer"
+        ],
+        "deterministic_strategies": [
+          "binary_confirmation"
+        ],
+        "allowed_deterministic_actions": [
+          "ACCEPT_CONTEXT",
+          "DECLINE_CONTEXT"
+        ],
+        "allowed_llm_actions": [
+          "ACCEPT_CONTEXT",
+          "DECLINE_CONTEXT",
+          "CONTINUE_CONTEXT",
+          "MODIFY_CONTEXT",
+          "NEW_REQUEST",
+          "CHANGE_TOPIC",
+          "ASK_CLARIFICATION"
+        ],
+        "model_context_fields": [
+          "topic_id",
+          "article_id",
+          "question",
+          "offer"
+        ]
+      },
+      {
+        "profile_id": "pending_task",
+        "context_types": [
+          "pending_task"
+        ],
+        "deterministic_strategies": [],
+        "allowed_deterministic_actions": [],
+        "allowed_llm_actions": [
+          "ANSWER_CLARIFICATION",
+          "CONTINUE_CONTEXT",
+          "MODIFY_CONTEXT",
+          "NEW_REQUEST",
+          "CHANGE_TOPIC",
+          "ASK_CLARIFICATION"
+        ],
+        "model_context_fields": [
+          "intent_id",
+          "requested_outcome",
+          "reason_code",
+          "missing_fields",
+          "slots",
+          "entities",
+          "evidence"
+        ]
+      },
+      {
+        "profile_id": "navigation_destination",
+        "context_types": [
+          "selection"
+        ],
+        "deterministic_strategies": [
+          "exact_registered_selection",
+          "binary_confirmation"
+        ],
+        "model_context_fields": [
+          "destination_query",
+          "workspace_options"
+        ],
+        "allowed_deterministic_actions": [
+          "SELECT_CANDIDATE",
+          "DECLINE_CONTEXT"
+        ],
+        "allowed_llm_actions": [
+          "SELECT_CANDIDATE",
+          "DECLINE_CONTEXT",
+          "NEW_REQUEST",
+          "CHANGE_TOPIC",
+          "ASK_CLARIFICATION"
+        ]
+      },
+      {
+        "profile_id": "navigation_confirmation",
+        "context_types": [
+          "selection"
+        ],
+        "deterministic_strategies": [
+          "binary_confirmation"
+        ],
+        "allowed_deterministic_actions": [
+          "ACCEPT_CONTEXT",
+          "DECLINE_CONTEXT"
+        ],
+        "allowed_llm_actions": [
+          "ACCEPT_CONTEXT",
+          "DECLINE_CONTEXT",
+          "NEW_REQUEST",
+          "CHANGE_TOPIC",
+          "ASK_CLARIFICATION"
+        ],
+        "model_context_fields": [
+          "workspace",
+          "destination_query",
+          "stage"
+        ]
+      },
+      {
+        "profile_id": "contact_selection",
+        "context_types": [
+          "selection"
+        ],
+        "deterministic_strategies": [
+          "exact_registered_selection"
+        ],
+        "allowed_deterministic_actions": [
+          "SELECT_CANDIDATE"
+        ],
+        "allowed_llm_actions": [
+          "NEW_REQUEST",
+          "CHANGE_TOPIC",
+          "ASK_CLARIFICATION"
+        ],
+        "model_context_fields": []
+      },
+      {
+        "profile_id": "active_topic",
+        "context_types": [
+          "active_topic"
+        ],
+        "deterministic_strategies": [],
+        "allowed_deterministic_actions": [],
+        "allowed_llm_actions": [
+          "CONTINUE_CONTEXT",
+          "MODIFY_CONTEXT",
+          "NEW_REQUEST",
+          "CHANGE_TOPIC",
+          "ASK_CLARIFICATION"
+        ],
+        "model_context_fields": [
+          "topic_id",
+          "article_id"
+        ]
+      }
+    ]
   }
 }

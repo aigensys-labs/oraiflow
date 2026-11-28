@@ -9,7 +9,7 @@ uv run pytest -q
 make quality
 ```
 
-The suite covers OCCF registry/schema conformance, semantic interpretation validation, planner compilation, task/workflow continuity, capability boundaries, transaction analysis, grounded result handling and backend policy. Frontend behavior tests use Node's built-in runner; run the registered frontend tests with the commands in CI or:
+The suite covers OCCF registry/schema conformance, semantic interpretation validation, shared conversation resolution, planner compilation, task/workflow continuity, capability boundaries, transaction analysis, grounded result handling and backend policy. The contextual-resolution tests cover deterministic fast paths, intentional abstention to the existing interpreter, competing profiles, active context references, candidate membership and model-context allowlists. Frontend behavior tests use Node's built-in runner; run the registered frontend tests with the commands in CI or:
 
 ```bash
 node --test apps/web/src/*.test.js
@@ -32,6 +32,14 @@ uv run --locked pytest -q tests/test_capability_registry.py tests/test_intent_co
 ```
 
 Update the registry first, regenerate frontend metadata, implement the operation at its owning boundary, and test valid, invalid, empty, partial, authorization and provenance cases. See [Capability Contracts](../docs/CAPABILITY-CONTRACTS.md).
+
+Run the focused shared-resolution and affected domain tests with:
+
+```bash
+uv run --locked pytest -q tests/test_conversation_resolution.py tests/test_navigation_confirmation.py tests/test_contact_resolution.py tests/test_task_interpretation.py tests/test_academy_guidance.py
+```
+
+This validates deterministic resolver behavior and contract wiring; it does not replace configured-provider multi-turn browser acceptance.
 
 ## End-to-end smoke paths
 

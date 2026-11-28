@@ -12,6 +12,16 @@ Run the stack locally before using these endpoints. Compose publishes the UI, Ba
 | Direct API chat smoke test | `./scripts/smoke.sh` | Tests the separately retained `POST /api/chat` diagnostic route |
 | End-to-end transfer smoke test | `./scripts/smoke-transfer.sh` | Books a synthetic EUR 1.00 transfer and validates workflow/ledger/audit/MCP read-back |
 
+## Semantic contract coverage
+
+The intent-by-intent semantic-input inventory is generated from the canonical OCCF registry:
+
+```bash
+python -m scripts.generate_semantic_contract_coverage
+```
+
+The generated report is `docs/SEMANTIC-CONTRACT-COVERAGE.md`. Do not edit that report by hand; update `shared/contracts/registry.json` and regenerate it.
+
 ## Primary customer assistant path
 
 The application uses CopilotKit/AG-UI for normal chat:
@@ -27,6 +37,16 @@ Browser React ORAI chat
 ```
 
 The custom ORAI chat surface is retained; CopilotKit is the runtime/transport and frontend tool lifecycle, not a replacement chat UI. Frontend tools such as workspace navigation or account-filter selection execute in the browser and are allowlisted presentation actions. Financial preview and commitment remain API/Kernel operations.
+
+### Context-resolution diagnostics
+
+The shared resolver uses the profile policy in `shared/contracts/decision_routing.json`. For one turn, the main diagnostic events are:
+
+- `conversation_context_resolved` — a deterministic or LLM-validated contextual decision, with profile, action, context reference and path.
+- `conversation_resolution_rejected` — a proposed contextual decision failed active-reference, profile-action or candidate-membership validation.
+- `agent_interpretation_prompt_profile` — records how many pending interactions were supplied to the existing structured assessment call; it does not log the full customer message or context payload.
+
+A deterministic `NO_CONTEXT`/`NEEDS_INTERPRETATION` result is not itself an error. When a context is present but uncertain, confirm that the same AG-UI run proceeds through the existing structured interpreter rather than starting a separate dialogue-classifier call. Focused tests: `uv run --locked pytest -q tests/test_conversation_resolution.py tests/test_navigation_confirmation.py tests/test_contact_resolution.py tests/test_task_interpretation.py`.
 
 `./scripts/smoke-copilot.sh` calls `/api/copilotkit/info`, starts an AG-UI agent run, checks for a streamed account/balance response and requires the terminal `RUN_FINISHED` event. It also prints manual browser checks for frontend navigation and structured account/transaction components. It does not create a transfer.
 

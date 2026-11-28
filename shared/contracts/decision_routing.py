@@ -3,7 +3,6 @@
 This policy configures route ordering and task handling. It deliberately does
 not duplicate OCCF capability schemas or grant execution/financial authority.
 """
-
 from __future__ import annotations
 
 import json
@@ -43,34 +42,19 @@ class TaskDispatchRoute(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     task_class: Literal[
-        "resource",
-        "mcp_read",
-        "presentation",
-        "workflow",
-        "frontend_action",
-        "clarification",
-        "unsupported",
+        "resource", "mcp_read", "presentation", "workflow",
+        "frontend_action", "clarification", "unsupported",
     ]
     handler: Literal[
-        "registered_resource",
-        "occf_read",
-        "registered_presentation",
-        "registered_workflow",
-        "registered_frontend_action",
-        "preserve_and_clarify",
-        "explain_supported_scope",
+        "registered_resource", "occf_read", "registered_presentation",
+        "registered_workflow", "registered_frontend_action",
+        "preserve_and_clarify", "explain_supported_scope",
     ]
-    applicable_confidence_dimensions: list[Literal["intent", "slot", "entity"]] = Field(
-        default_factory=lambda: ["intent"]
-    )
+    applicable_confidence_dimensions: list[Literal["intent", "slot", "entity"]] = Field(default_factory=lambda: ["intent"])
     low_confidence_behavior: Literal[
-        "clarify_resource_or_topic",
-        "clarify_missing_read_scope",
-        "clarify_missing_presentation_inputs",
-        "preserve_workflow_and_clarify",
-        "clarify_action_target",
-        "preserve_task_and_clarify",
-        "offer_supported_scope",
+        "clarify_resource_or_topic", "clarify_missing_read_scope",
+        "clarify_missing_presentation_inputs", "preserve_workflow_and_clarify",
+        "clarify_action_target", "preserve_task_and_clarify", "offer_supported_scope",
     ]
     purpose: str = Field(min_length=1, max_length=500)
 
@@ -103,6 +87,34 @@ class ConfidencePolicy(BaseModel):
     confidence_grants_authority: Literal[False] = False
 
 
+class ConversationResolutionProfile(BaseModel):
+    """Domain configuration for deterministic-first conversational resolution."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    profile_id: str = Field(min_length=1, max_length=80)
+    context_types: list[Literal["assistant_offer", "pending_task", "selection", "active_topic"]] = Field(min_length=1, max_length=4)
+    deterministic_strategies: list[Literal["binary_confirmation", "exact_registered_selection"]] = Field(default_factory=list, max_length=4)
+    model_context_fields: list[str] = Field(default_factory=list, max_length=16)
+    allowed_deterministic_actions: list[Literal["ACCEPT_CONTEXT", "DECLINE_CONTEXT", "SELECT_CANDIDATE"]] = Field(default_factory=list, max_length=3)
+    allowed_llm_actions: list[Literal[
+        "ACCEPT_CONTEXT", "DECLINE_CONTEXT", "CONTINUE_CONTEXT", "MODIFY_CONTEXT",
+        "ANSWER_CLARIFICATION", "NEW_REQUEST", "CHANGE_TOPIC", "ASK_CLARIFICATION",
+        "SELECT_CANDIDATE",
+    ]] = Field(min_length=1, max_length=9)
+
+
+class ConversationResolutionPolicy(BaseModel):
+    """Shared engine policy; domain profiles configure strategies, not algorithms."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    deterministic_confidence_threshold: float = Field(ge=0.95, le=1.0)
+    use_existing_interpretation_call: Literal[True] = True
+    model_decisions_grant_authority: Literal[False] = False
+    profiles: list[ConversationResolutionProfile] = Field(min_length=3, max_length=12)
+
+
 class DecisionRoutingPolicy(BaseModel):
     """Validated configuration for deterministic pre-assessment and task dispatch."""
 
@@ -116,6 +128,7 @@ class DecisionRoutingPolicy(BaseModel):
     task_dispatch: list[TaskDispatchRoute] = Field(min_length=7, max_length=7)
     interpreter: InterpreterPolicy
     confidence: ConfidencePolicy
+    conversation_resolution: ConversationResolutionPolicy
 
     @model_validator(mode="after")
     def validate_route_integrity(self) -> "DecisionRoutingPolicy":
@@ -139,22 +152,48 @@ class DecisionRoutingPolicy(BaseModel):
             dimensions = route.applicable_confidence_dimensions
             if len(dimensions) != len(set(dimensions)):
                 raise ValueError(f"{route.task_class} confidence dimensions must be unique")
-            if "intent" not in dimensions and route.task_class not in {
-                "clarification",
-                "unsupported",
-            }:
+            if "intent" not in dimensions and route.task_class not in {"clarification", "unsupported"}:
                 raise ValueError(f"{route.task_class} must assess intent confidence")
         expected = {
-            "resource",
-            "mcp_read",
-            "presentation",
-            "workflow",
-            "frontend_action",
-            "clarification",
-            "unsupported",
+            "resource", "mcp_read", "presentation", "workflow",
+            "frontend_action", "clarification", "unsupported",
         }
         if set(task_classes) != expected:
             raise ValueError("task_dispatch must cover every supported task class")
+        profile_ids = [item.profile_id for item in self.conversation_resolution.profiles]
+        if len(profile_ids) != len(set(profile_ids)):
+            raise ValueError("conversation resolution profile IDs must be unique")
+        required_profiles = {
+            "assistant_offer", "pending_task", "navigation_destination",
+            "navigation_confirmation", "contact_selection", "active_topic",
+        }
+        if not required_profiles.issubset(set(profile_ids)):
+            missing_profiles = sorted(required_profiles.difference(profile_ids))
+            raise ValueError(f"conversation resolution policy is missing required profiles: {missing_profiles}")
+        model_context_allowlists = {
+            "assistant_offer": {"topic_id", "article_id", "question", "offer"},
+            "pending_task": {"intent_id", "requested_outcome", "reason_code", "missing_fields", "slots", "entities", "evidence"},
+            "navigation_confirmation": {"workspace", "destination_query", "stage"},
+            "navigation_destination": {"destination_query", "workspace_options"},
+            "contact_selection": set(),
+            "active_topic": {"topic_id", "article_id"},
+        }
+        for profile in self.conversation_resolution.profiles:
+            allowed_context = model_context_allowlists.get(profile.profile_id)
+            if allowed_context is None or not set(profile.model_context_fields).issubset(allowed_context):
+                raise ValueError(f"{profile.profile_id} exposes unapproved model context fields")
+            if len(profile.context_types) != len(set(profile.context_types)):
+                raise ValueError(f"{profile.profile_id} context types must be unique")
+            if len(profile.deterministic_strategies) != len(set(profile.deterministic_strategies)):
+                raise ValueError(f"{profile.profile_id} deterministic strategies must be unique")
+            if len(profile.model_context_fields) != len(set(profile.model_context_fields)):
+                raise ValueError(f"{profile.profile_id} model context fields must be unique")
+            if any(not field.replace("_", "").isalnum() for field in profile.model_context_fields):
+                raise ValueError(f"{profile.profile_id} model context fields must be simple field names")
+            if len(profile.allowed_llm_actions) != len(set(profile.allowed_llm_actions)):
+                raise ValueError(f"{profile.profile_id} LLM actions must be unique")
+            if len(profile.allowed_deterministic_actions) != len(set(profile.allowed_deterministic_actions)):
+                raise ValueError(f"{profile.profile_id} deterministic actions must be unique")
         expected_handlers = {
             "resource": "registered_resource",
             "mcp_read": "occf_read",
@@ -166,9 +205,7 @@ class DecisionRoutingPolicy(BaseModel):
         }
         for route in self.task_dispatch:
             if route.handler != expected_handlers[route.task_class]:
-                raise ValueError(
-                    f"{route.task_class} must use its registered runtime owner {expected_handlers[route.task_class]}"
-                )
+                raise ValueError(f"{route.task_class} must use its registered runtime owner {expected_handlers[route.task_class]}")
         return self
 
 
@@ -180,17 +217,14 @@ def load_decision_routing_policy() -> DecisionRoutingPolicy:
     return DecisionRoutingPolicy.model_validate(payload)
 
 
-def ordered_pre_assessment_routes(
-    policy: DecisionRoutingPolicy | None = None,
-) -> tuple[PreAssessmentRoute, ...]:
+def ordered_pre_assessment_routes(policy: DecisionRoutingPolicy | None = None) -> tuple[PreAssessmentRoute, ...]:
     """Return enabled pre-assessment routes in their declared evaluation order."""
     policy = policy or load_decision_routing_policy()
     return tuple(route for route in policy.pre_assessment_routes if route.enabled)
 
 
 def task_dispatch_for_class(
-    task_class: str,
-    policy: DecisionRoutingPolicy | None = None,
+    task_class: str, policy: DecisionRoutingPolicy | None = None,
 ) -> TaskDispatchRoute | None:
     """Return the registered dispatch route for a resolved task class."""
     policy = policy or load_decision_routing_policy()

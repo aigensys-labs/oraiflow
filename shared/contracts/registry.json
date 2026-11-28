@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "registry_version": "1.5.17",
+  "registry_version": "1.5.25",
   "description": "Canonical ORAIflow contract registry. This file is the language-neutral source of truth for capability inputs/outputs, execution semantics, presentation bindings and non-agent-callable Kernel boundaries.",
   "intents": {
     "LATEST_TRANSACTION_DETAIL": {
@@ -293,7 +293,7 @@
       }
     },
     "TRANSACTION_ANALYSIS": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "recognition": {
         "mode": "agent_assisted"
       },
@@ -308,22 +308,26 @@
         ],
         "entity_descriptions": {
           "merchant_query": "Customer-supplied merchant, payer or description text. Literal substring filter; not SQL.",
-          "category_query": "Recorded spending category named by the customer (for example transport, groceries, food, dining, subscriptions or health). Use this rather than merchant_query when the customer names a type of spending; the filter is a literal substring of the stored category.",
+          "category_query": "Recorded spending category. Resolve customer wording through the registered canonical category aliases; pass the canonical category identifier to the transaction capability.",
           "account_name_query": "Customer-facing account name; resolve only within authenticated customer scope."
         },
         "semantic_inputs": {
           "period": {
             "location": "slots",
-            "description": "Customer time range. Use a registered value when specified. Otherwise default to the last 30 days for ordinary activity; use the conditional 365-day default for recurring-inflow screening. Never ask for an optional time range when a registered default applies.",
+            "description": "Requested date range; defaults to 30 days for activity or 365 days for recurring-inflow screening. Do not ask when a default applies.",
             "allowed_values": [
               "last_7_days",
               "last_30_days",
+              "last_60_days",
               "last_90_days",
               "last_365_days",
+              "this_week",
               "this_month",
               "last_month",
               "year_to_date",
-              "all_available"
+              "all_available",
+              "today",
+              "yesterday"
             ],
             "required": false,
             "argument_mappings": {
@@ -333,11 +337,17 @@
               "last_30_days": {
                 "period": "last_30_days"
               },
+              "last_60_days": {
+                "period": "last_60_days"
+              },
               "last_90_days": {
                 "period": "last_90_days"
               },
               "last_365_days": {
                 "period": "last_365_days"
+              },
+              "this_week": {
+                "period": "this_week"
               },
               "this_month": {
                 "period": "this_month"
@@ -350,6 +360,12 @@
               },
               "all_available": {
                 "period": "all_available"
+              },
+              "today": {
+                "period": "today"
+              },
+              "yesterday": {
+                "period": "yesterday"
               }
             },
             "default": "last_30_days",
@@ -385,7 +401,12 @@
               "last_90_days": [
                 "last 90 days",
                 "past 90 days",
-                "past three months"
+                "past three months",
+                "last 3 months",
+                "last three months",
+                "past 3 months",
+                "previous 3 months",
+                "previous three months"
               ],
               "last_365_days": [
                 "last 365 days",
@@ -411,6 +432,25 @@
                 "all time",
                 "all available history",
                 "ever"
+              ],
+              "last_60_days": [
+                "last 60 days",
+                "past 60 days"
+              ],
+              "this_week": [
+                "this week",
+                "current week",
+                "week to date",
+                "week-to-date"
+              ],
+              "today": [
+                "today",
+                "for today",
+                "today so far"
+              ],
+              "yesterday": [
+                "yesterday",
+                "for yesterday"
               ]
             },
             "evidence_markers": [
@@ -441,7 +481,21 @@
               "next month",
               "next year",
               "today",
-              "yesterday"
+              "yesterday",
+              "last 60 days",
+              "past 60 days",
+              "this week",
+              "current week",
+              "week to date",
+              "week-to-date",
+              "last 3 months",
+              "last three months",
+              "past 3 months",
+              "previous 3 months",
+              "previous three months",
+              "for today",
+              "today so far",
+              "for yesterday"
             ]
           },
           "flow": {
@@ -685,7 +739,9 @@
               "by month",
               "per month",
               "monthly breakdown",
-              "by months"
+              "by months",
+              "by",
+              "per"
             ],
             "conditional_defaults": [
               {
@@ -788,23 +844,69 @@
         "entity_extractors": {
           "merchant_query": {
             "patterns": [
-              "\\b(?:spend|spent|spending|spendings|purchase|purchases|buy|bought)\\b.{0,32}?\\b(?:on|at|from)\\s+(.+?)(?=\\s+\\b(?:this month|month to date|last month|previous month|last \\d+ days|past \\d+ days|last week|past week|year to date|this year|each month|every month|month by month|per month|monthly)\\b|[?.!,;]|$)"
+              "\\b(?:spend|spent|spending|spendings|purchase|purchases|buy|bought)\\b.{0,32}?\\b(?:on|at|from)\\s+(.+?)(?=\\s+\\b(?:this month|month to date|last month|previous month|last \\d+ days|past \\d+ days|last week|past week|year to date|this year|each month|every month|month by month|per month|monthly)\\b|[?.!,;]|$)",
+              "\\b(?:receive|received|receiving|earn|earned|paid|payment|payments)\\b.{0,48}?\\bfrom\\s+(.+?)(?=\\s+\\b(?:in\\s+the\\s+)?(?:this month|month to date|last month|previous month|last \\d+ days|past \\d+ days|last week|past week|year to date|this year|each month|every month|month by month|per month|monthly)\\b|[?.!,;]|$)"
             ],
-            "max_length": 80
+            "max_length": 80,
+            "deterministic_exact_terms": [
+              "coffee"
+            ]
           },
           "category_query": {
-            "category_terms": [
-              "TRANSPORT",
-              "FOOD",
-              "GROCERIES",
-              "DINING",
-              "ENTERTAINMENT",
-              "SHOPPING",
-              "HEALTH",
-              "SUBSCRIPTIONS",
-              "TRAVEL",
-              "BILLS"
-            ],
+            "canonical_categories": {
+              "TRANSPORT": [
+                "transport",
+                "transportation",
+                "transit",
+                "public transport",
+                "public transportation",
+                "public transit"
+              ],
+              "FOOD": [
+                "food"
+              ],
+              "GROCERIES": [
+                "grocery",
+                "groceries",
+                "grocery shopping"
+              ],
+              "DINING": [
+                "dining",
+                "restaurant",
+                "restaurants",
+                "eating out"
+              ],
+              "ENTERTAINMENT": [
+                "entertainment"
+              ],
+              "SHOPPING": [
+                "shopping",
+                "retail"
+              ],
+              "HEALTH": [
+                "health",
+                "healthcare",
+                "health care",
+                "medical",
+                "pharmacy"
+              ],
+              "SUBSCRIPTIONS": [
+                "subscription",
+                "subscriptions"
+              ],
+              "TRAVEL": [
+                "travel",
+                "travelling",
+                "traveling"
+              ],
+              "BILLS": [
+                "bill",
+                "bills",
+                "utility bill",
+                "utility bills",
+                "utilities"
+              ]
+            },
             "max_length": 40
           }
         }
@@ -860,7 +962,8 @@
         ],
         "auto_resolve": false,
         "minimum_score": 100
-      }
+      },
+      "outcome_semantics": ""
     },
     "TRANSFER_PREPARATION": {
       "version": "1.0.0",
@@ -1360,7 +1463,7 @@
       ]
     },
     "banking.transactions.analyze": {
-      "version": "1.1.0",
+      "version": "1.2.0",
       "kind": "mcp",
       "name": "analyze_customer_transactions",
       "description": "Analyze authenticated customer transactions using bounded filters, deterministic per-currency aggregates, optional grouping and conservative recurring-inflow screening. Read-only.",
@@ -1375,12 +1478,16 @@
             "enum": [
               "last_7_days",
               "last_30_days",
+              "last_60_days",
               "last_90_days",
               "last_365_days",
+              "this_week",
               "this_month",
               "last_month",
               "year_to_date",
-              "all_available"
+              "all_available",
+              "today",
+              "yesterday"
             ],
             "description": "Registered relative date window. Omit to use the analysis-mode default."
           },
@@ -1412,7 +1519,7 @@
             ],
             "minLength": 1,
             "maxLength": 80,
-            "description": "Literal substring search against recorded transaction categories."
+            "description": "Canonical registered spending category identifier or an exact registered alias; the MCP boundary resolves aliases and filters the stored category exactly."
           },
           "account_name_query": {
             "type": [
@@ -1476,12 +1583,16 @@
             "enum": [
               "last_7_days",
               "last_30_days",
+              "last_60_days",
               "last_90_days",
               "last_365_days",
+              "this_week",
               "this_month",
               "last_month",
               "year_to_date",
-              "all_available"
+              "all_available",
+              "today",
+              "yesterday"
             ]
           },
           "period_start": {
@@ -3530,6 +3641,7 @@
         "Contacts",
         "Activity",
         "Academy",
+        "Knowledge",
         "AI assistant",
         "Controls & audit"
       ],
@@ -3579,7 +3691,13 @@
         "recipients": "Contacts",
         "recent transactions": "Activity",
         "transaction history": "Activity",
-        "recent activity": "Activity"
+        "recent activity": "Activity",
+        "knowledge": "Knowledge",
+        "knowledge base": "Knowledge",
+        "financial knowledge": "Knowledge",
+        "documentation": "Knowledge",
+        "docs": "Knowledge",
+        "learning library": "Knowledge"
       },
       "explanation_cues": [
         "what is",
@@ -3724,6 +3842,21 @@
           "Customer-specific facts must come from verified ORAIflow data"
         ]
       },
+      "Knowledge": {
+        "purpose": "A browse-first library of maintained financial education and ORAIflow reference articles.",
+        "value": "Study concepts in depth at your own pace, follow related topics and return to ORAI for a concise conversation when useful.",
+        "features": [
+          "Browse knowledge categories and focused subtopic articles",
+          "Search maintained educational explanations, examples and limitations",
+          "Follow related articles and subtopics",
+          "Open relevant reference articles from an ORAI conversation"
+        ],
+        "limitations": [
+          "Articles provide general education and do not replace personalised professional advice",
+          "Jurisdiction-specific rules and product terms must be checked with the relevant provider or authority",
+          "Customer-specific balances, transactions and loan terms must come from authenticated ORAIflow capabilities"
+        ]
+      },
       "AI assistant": {
         "purpose": "A full-height conversational interface to ORAIflow’s registered banking and workspace capabilities.",
         "value": "Ask naturally, follow up across turns and prepare supported actions.",
@@ -3785,7 +3918,8 @@
         ],
         "personal_data_intent_id": "FINANCIAL_HEALTH_EXPLANATION",
         "customer_explanation": "The ORAIflow Financial Health badge is an educational view of recorded leverage, not a credit score. It compares liabilities with recorded deposit assets and shows loans relative to recorded equity. It only reflects the ORAIflow accounts and loan data available in the current snapshot.",
-        "response_policy": "catalogue_direct"
+        "response_policy": "catalogue_direct",
+        "personal_snapshot_topic": true
       },
       {
         "topic_id": "BORROWING_AND_LEVERAGE",
@@ -3942,10 +4076,40 @@
         ],
         "response_policy": "catalogue_direct",
         "customer_explanation": "Monthly cash flow is the timing of money coming in and going out. A useful plan starts with your take-home income, then reserves money for essential bills, debt instalments and regular commitments before allocating what remains to savings and flexible spending. Match the plan to the dates money arrives and bills leave your account, not just to monthly totals.\n\nA practical routine is to list fixed bills and their due dates, set aside instalments and minimum payments first, keep a realistic buffer for irregular costs, and automate a savings amount that does not leave everyday spending short. Review the plan when income, bills or borrowing changes."
+      },
+      {
+        "topic_id": "TRANSACTION_HISTORY_BASICS",
+        "title": "Reading your transaction history",
+        "level": "Foundations",
+        "description": "Understand what booked entries, descriptions, categories and recurring-inflow screening can tell you—and what they cannot prove.",
+        "starter_prompt": "Help me understand how to read my transaction history, use categories and compare activity over time.",
+        "learning_points": [
+          "A booked entry records a movement in the connected ledger; it is not a complete view of every account or external payment.",
+          "Descriptions and categories help organize activity but do not always prove a merchant identity or payment purpose.",
+          "Repeated incoming payments can be screened for patterns, but this does not prove salary, employment or payer identity."
+        ],
+        "limitations": [
+          "The ORAIflow demo uses synthetic ledger records and a limited transaction history.",
+          "Recurring-inflow screening is an analytical signal, not verification of income or employment."
+        ],
+        "keywords": [
+          "transaction history",
+          "booked transaction",
+          "transaction description",
+          "transaction category",
+          "merchant description",
+          "recurring inflow",
+          "incoming payment pattern",
+          "transaction history categories",
+          "compare activity by month",
+          "screen incoming payments"
+        ],
+        "customer_explanation": "Transaction history shows booked entries in the connected ORAIflow demo ledger. Descriptions and categories help organize activity, and the assistant can compare supported periods; repeated incoming payments are only screening signals, not proof of salary or payer identity.",
+        "response_policy": "catalogue_direct"
       }
     ],
-    "workspace_catalogue_version": "1.0.0",
-    "academy_catalogue_version": "1.0.0",
+    "workspace_catalogue_version": "1.1.0",
+    "academy_catalogue_version": "1.2.1",
     "turn_outcome_contract_version": "1.2.0",
     "transfer_source_preference_aliases": {
       "highest_balance": [
@@ -3974,7 +4138,6 @@
       "our",
       "ours",
       "current",
-      "recorded",
       "personal"
     ],
     "assistant_capability_catalogue_version": "1.1.0",
@@ -4087,9 +4250,12 @@
         "workspace": "Academy",
         "topic_ids": [
           "BUDGETING_AND_CASH_FLOW",
-          "CREDIT_SCORE_BASICS",
+          "SAVINGS_WITH_PURPOSE",
           "LOAN_REPAYMENTS_AND_APR",
-          "FINANCIAL_HEALTH_BADGE"
+          "CREDIT_SCORE_BASICS",
+          "BORROWING_AND_LEVERAGE",
+          "FINANCIAL_HEALTH_BADGE",
+          "TRANSACTION_HISTORY_BASICS"
         ],
         "starter_prompt": "Help me understand my monthly cash flow and how to leave room for bills, savings and loan instalments.",
         "examples": [
@@ -4114,7 +4280,8 @@
         "sort_order": 70,
         "topic_ids": []
       }
-    ]
+    ],
+    "knowledge_catalogue_version": "1.2.1"
   },
   "turn_outcome_schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",

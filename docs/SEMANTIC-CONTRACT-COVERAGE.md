@@ -1,0 +1,43 @@
+# Semantic Contract Coverage
+
+This inventory is generated from `shared/contracts/registry.json`. The registry remains the source of truth; this document is a review aid, not a second contract definition.
+
+Current coverage: **3 of 17 intents (17.6%)** declare rich `semantic_inputs`.
+
+A missing `semantic_inputs` entry does not automatically mean an intent is unsupported. Some simpler intents are governed by deterministic recognition, required/optional slots or entities, presentation preflight, or a registered resource. It does mean that their customer-meaning fields do not yet have the richer field-level evidence, allowed-value and default policy defined by `semantic_inputs`.
+
+| Intent | Recognition | Response mode | Rich semantic fields | Required slots | Required entities | Optional slots | Optional entities | Primary/supporting capabilities | Presentation |
+|---|---|---|---|---|---|---|---|---|---|
+| `LATEST_TRANSACTION_DETAIL` | deterministic | — | — | — | — | — | — | `banking.transactions.recent` | `render_transaction_detail` |
+| `RECENT_TRANSACTIONS` | deterministic | — | — | — | — | — | — | `banking.transactions.recent` | `render_transaction_list` |
+| `ACCOUNT_OVERVIEW` | deterministic | — | — | — | — | — | — | —<br>Supporting: `banking.accounts.list`, `banking.accounts.balance` | `render_account_summary` |
+| `ACCOUNT_TOTAL_BALANCE` | deterministic | — | `account_scope` | — | — | — | — | —<br>Supporting: `banking.accounts.list` | `render_account_summary` |
+| `ACCOUNT_BALANCE` | deterministic | — | — | — | — | — | — | —<br>Supporting: `banking.accounts.list`, `banking.accounts.balance` | `render_account_summary` |
+| `TRANSACTION_EXPLANATION` | agent_assisted | grounded_explanation | `transaction_selector` | — | — | — | — | `banking.transactions.recent` | `—` |
+| `TRANSACTION_ANALYSIS` | agent_assisted | grounded_explanation | `analysis_mode`, `flow`, `group_by`, `measure`, `period`, `transfer_scope` | — | — | — | `merchant_query`, `category_query`, `account_name_query` | `banking.transactions.analyze` | `—` |
+| `TRANSFER_PREPARATION` | agent_assisted | editable_transfer_draft | — | `amount` | `beneficiary` | `currency`, `source_account`, `source_account_preference` | — | `frontend.transfer.prepare_draft`<br>Supporting: `banking.accounts.list` | `—` |
+| `SAVED_CONTACT_LOOKUP` | agent_assisted | grounded_explanation | — | — | `contact_name` | — | — | `banking.contacts.search` | `—` |
+| `WORKSPACE_NAVIGATION` | agent_assisted | frontend_action | — | — | — | — | — | `frontend.workspace.navigate` | `—` |
+| `ACCOUNT_SELECTION` | agent_assisted | frontend_action | — | — | — | — | — | `frontend.account.select` | `—` |
+| `CLEAR_ACCOUNT_SELECTION` | agent_assisted | frontend_action | — | — | — | — | — | `frontend.account.clear_selection` | `—` |
+| `LOAN_INFORMATION` | agent_assisted | grounded_explanation | — | — | — | — | — | `banking.loans.overview` | `—` |
+| `FINANCIAL_HEALTH_EXPLANATION` | agent_assisted | grounded_explanation | — | — | — | — | — | `banking.financial_health.overview` | `—` |
+| `ASSISTANT_CAPABILITY_HELP` | agent_assisted | registered_catalogue | — | — | — | — | — | — | `—` |
+| `ACADEMY_EDUCATION` | agent_assisted | registered_resource | — | — | — | — | — | — | `—` |
+| `WORKSPACE_INFORMATION` | agent_assisted | registered_resource | — | — | — | — | — | — | `—` |
+
+## Recommended enrichment order
+
+1. **Transfer preparation:** formalize amount, currency, beneficiary, source-account identity and source-account preference semantics. Preserve the current transfer workflow as the execution authority; semantic definitions must not grant payment authority.
+2. **Workspace navigation and account selection:** define canonical workspace/account selectors, disambiguation behavior and safe defaults. Continue to derive executable action arguments from the UI contract and registry.
+3. **Saved-contact lookup:** formalize the contact-name selector and ambiguity policy while keeping contact matching inside the authenticated MCP boundary.
+4. **Loan and financial-health explanations:** define only question scope/selector fields that materially improve evidence retrieval; avoid empty or decorative semantic fields.
+5. **Simple account/transaction reads:** add semantic fields only when user language actually changes query scope or interpretation; retain deterministic presentations where they remain clearer and safer.
+
+## Contract design rules
+
+- Semantic fields describe meaning, evidence and disambiguation—not tool or service routing.
+- The Agent Runtime compiles validated semantic values into OCCF capability arguments.
+- Every field with controlled values declares allowed values; defaults must have an explicit policy.
+- Requiredness, optionality and entity scope must have one authoritative declaration. Do not duplicate a field in legacy slot/entity metadata and `semantic_inputs`.
+- A semantic contract change requires registry validation, planner tests, representative language tests and an end-to-end UI outcome test.

@@ -9,22 +9,10 @@ import time
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
+from services.agent_runtime.execution_errors import MCPToolExecutionError
 from services.agent_runtime.observability import current_trace_id
 
 logger = logging.getLogger("oraiflow.agent_runtime.mcp")
-
-
-class MCPToolExecutionError(RuntimeError):
-    """An MCP server returned ``isError=True`` for a successfully dispatched call.
-
-    This is deliberately distinct from connection/initialization failures:
-    retrying a rejected SQL/tool invocation as a transport outage can amplify
-    deterministic server-side errors and obscure the actual failure boundary.
-    """
-
-    def __init__(self, tool_name: str):
-        self.tool_name = str(tool_name)
-        super().__init__(f"MCP tool execution failed: {self.tool_name}")
 
 
 async def call_banking_tool(name: str, arguments: dict | None = None) -> str:

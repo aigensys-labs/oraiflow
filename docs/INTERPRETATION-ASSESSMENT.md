@@ -1,6 +1,6 @@
 # Interpretation Assessment — current protocol
 
-**OCCF registry:** `1.5.17`
+**OCCF registry:** `1.5.25`
 
 ## Purpose and authority boundary
 
@@ -35,9 +35,17 @@ The following remain runtime-owned and are not exposed as executable instruction
 
 Lexical intent discovery (exact phrases, keywords, typo-tolerant matching and canonical deterministic routes) is a candidate/optimization mechanism. The full registered intent catalogue is still provided to the model in the model-backed path. Candidate matches do not prove intent and must not be treated as a supported-language whitelist.
 
+## Contextual conversation decision
+
+The assessment envelope includes an optional `conversation_resolution` object. It describes the semantic relationship between the current customer message and one of the active, profile-approved interaction contexts supplied to the interpreter. It can accept, decline, continue, modify or answer a context, select a candidate from a bounded active selection, ask a contextual clarification, or identify a new request/topic. Context-consuming decisions must reference the exact supplied `context_id`; candidate selection must name a candidate in that context. Runtime validation checks that the reference remains active and that the profile permits the action.
+
+This field is not an execution instruction. The model cannot select capabilities, tools, arguments, frontend actions or financial authority through it. Uncertain deterministic resolution is handled by the existing structured assessment call, not by an additional dialogue-classification call. See [Contextual Conversation Resolution](CONVERSATION-RESOLUTION.md).
+
 ## Runtime validation and planning
 
 The runtime validates registry membership, task shape, field declarations, evidence-source rules, confidence policy and supported semantic values. For a field already declared by OCCF, the planner also canonicalizes its location when the model places it in `slots` instead of `entities` (or the reverse); conflicting duplicate values are still rejected. The planner resolves contract-declared defaults only when the customer has not supplied a conflicting value, derives required fields from OCCF schemas and workflow rules, and compiles only through registered mappings. It then validates the final argument object against the capability schema.
+
+For registered transaction-analysis entities, a likely merchant spelling normalization is accepted only when the OCCF extractor captures the exact customer token and the normalized value is a single insertion, deletion or substitution away. The exact source token remains the evidence quote; arbitrary model replacements and multi-edit differences are rejected. Merchant/payer-filtered turns remain on the semantic path. A separate bounded read fast path applies only to one high-confidence exact transaction semantic candidate with no merchant/payer selector and still delegates to canonical OCCF validation and planning.
 
 An LLM-proposed clarification is provisional. A read task may proceed when the registered contract supplies a safe default and all validation passes. Missing beneficiary, amount, currency, source-account or other consequential workflow requirements remain subject to their explicit workflow guards. Confidence is an interpretation-quality signal, never a financial authorization signal.
 

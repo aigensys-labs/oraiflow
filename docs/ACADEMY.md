@@ -1,36 +1,43 @@
-# ORAIflow Academy 1.0.0
+# Academy
 
-## Experience
+## Purpose
 
-Academy is a dedicated Workspace entry containing the existing ORAI assistant conversation surface and a set of guided financial-literacy topics. It reuses the supported Agent Runtime; it is not a second independent agent or an alternate path to banking authority.
+Academy is the conversation-first learning experience inside Intelligence. It is designed for short, practical exchanges with ORAI—not for displaying a full article in every chat answer. The customer can ask one question, continue with a curated suggested next question and explore the topic at their own pace.
 
-Topic definitions are declared in the OCCF registry under `application_policy.academy_topics`. The UI renders cards from generated `ACADEMY_TOPICS` metadata, and the Agent Runtime uses the same catalogue for topic IDs, relevance metadata, learning points and limitations.
+Academy uses the existing ORAI assistant and Agent Runtime. It is not a second agent, a separate financial-data authority or a shortcut around OCCF.
 
-## Initial learning paths
+## Topic ownership
 
-1. **Understand your Financial Health badge** — recorded assets, liabilities, equity, leverage and what the indicator includes/excludes.
-2. **Borrowing and leverage** — how borrowing changes liabilities, equity and flexibility.
-3. **Credit scores and credit reports** — distinction between a bureau score/report and ORAIflow's recorded leverage indicator.
-4. **Saving with a purpose** — emergency reserves, liquidity, account access and interest-crediting terms.
-5. **Loan repayments and APR** — principal, interest, instalments, amortization and total repayment using recorded/illustrative loan terms.
-6. **Budgeting and cash flow** — income, expenses and affordability concepts.
+The canonical starter topics are declared in `shared/contracts/registry.json` under `application_policy.academy_topics`. The concise chat explanations and suggested follow-up questions are authored in `shared/knowledge/catalogue.json`, one article per applicable topic. `scripts/generate_contracts.py` and `scripts/generate_knowledge.py` generate the browser metadata; the Agent Runtime reads the same authored source.
 
-## Personal data and advice boundary
+Academy currently covers:
 
-General financial education can be provided without personal balance claims. When a topic asks about the customer's current badge, recorded leverage or customer-specific loan terms, the agent must retrieve the corresponding authenticated read-only capability. It must not invent rates, amounts, repayment status or credit-score outcomes.
+- Budgeting and cash flow.
+- Savings with purpose and liquidity.
+- Principal, interest and APR.
+- Credit scores and credit reports.
+- Borrowing and affordability.
+- ORAIflow's Financial Health indicator and leverage ratios.
+- Reading transaction history, recorded categories and recurring-inflow screening.
+- Choosing an emergency-fund target and keeping accessible reserves.
+- Understanding how the demo ledger's stored transaction-category labels are used in analysis.
 
-Academy content is educational information, not personalized regulated financial, legal or tax advice. Credit-score systems and consumer-credit rights depend on jurisdiction and provider. ORAIflow does not retrieve bureau reports or guarantee a credit-score change.
+The Knowledge library contains the full explanations, examples and related topics. Academy should not reproduce those article sections as a wall of text. It uses the short `chat_summary` and offers a natural follow-up question. A longer article is linked only when a customer asks for a full guide, detailed steps or examples, or when more context is genuinely useful. The deterministic Academy response path recognizes explicit deep-dive requests such as “full guide”, “detailed steps”, “worked example” and “more examples”; ordinary questions stay in chat without a link.
 
-The agent should be friendly, non-judgmental and practical. It may explain how the arithmetic changes, but must not encourage customers to drain emergency reserves, take credit to manipulate a badge, or treat a heuristic as an instruction.
+## Personal-data boundary
 
+General education does not require customer-specific financial claims. When a question asks about the customer's recorded Financial Health position or illustrative loan terms, the Agent Runtime must use the corresponding registered, authenticated read-only capability before explaining those facts. The model and authored Knowledge articles cannot supply balances, rates or payment status.
 
-## Response and retrieval behavior
+When a customer asks for their own transaction figures, the registered `TRANSACTION_ANALYSIS` intent and `banking.transactions.analyze` capability are required. Academy content must not classify a single incoming entry as salary or invent amounts from examples.
 
-General questions comparing credit scores with the ORAIflow badge are educational. They must be distinguished from requests to retrieve a personal financial snapshot. The CREDIT_SCORE_BASICS catalogue entry supplies the explanation and practical habits; it does not trigger a personal financial snapshot read merely because the customer mentions “my badge” in a conceptual comparison.
+## Response style
 
-When a question asks how a new loan or another personal borrowing decision affects the customer's recorded badge, the topic metadata maps to the registered `FINANCIAL_HEALTH_EXPLANATION` intent. The Agent Runtime schedules `banking.financial_health.overview` through the normal OCCF/MCP read path before producing the personalized explanation, at most once in the current turn. It must not stop after telling the customer that a read is required.
+Default to one focused paragraph (normally 40–90 words), with at most two short bullets when they improve clarity. Answer the immediate question, then offer one relevant follow-up. Do not automatically add a title, limitations section, long list of habits or Knowledge link. Personal snapshots are concise and include the important coverage limitation. If the customer also asks what a personal ratio means or what could change it, compose the most relevant authored explanation after the snapshot; do not replace the explanation with the same snapshot a second time.
 
+A suggested next step is phrased as a contextual offer (for example, “Would you like me to walk through a repayment stress test?”), not as a standalone question appended to the answer. Short affirmative replies including “yes”, “yes please”, “yeah”, “yep” and “sure” confirm only the immediately preceding offer and retrieve its matching authored Knowledge section. A clear decline closes that offer; unrelated later “yes” messages must never resume a stale education task. The follow-up resolves to the owning article and section, rather than asking the model to guess what “yes” refers to.
 
-## Current transaction-analysis connection
+The customer can open Knowledge independently for study-style reading. See [Knowledge](KNOWLEDGE.md) and [Response style](RESPONSE-STYLE.md).
 
-Academy explanations may describe spending, income and cash-flow concepts generally. When a customer asks for their own spending or inflow figures, the Agent must use the registered `TRANSACTION_ANALYSIS` intent and authenticated `banking.transactions.analyze` capability. The capability's available history, recorded descriptions/categories and recurring-inflow rules define what can be stated; Academy content must not invent customer-specific amounts or classify a single credit as salary. See [Transaction Analysis](TRANSACTION-ANALYSIS-CAPABILITY.md).
+## Education boundary
+
+Academy content is general education, not personalized regulated financial, legal or tax advice. Credit-reporting, APR and consumer-credit rules depend on jurisdiction and product. ORAIflow does not retrieve bureau reports or guarantee credit-score or lending outcomes. The demo content and sample records are synthetic.

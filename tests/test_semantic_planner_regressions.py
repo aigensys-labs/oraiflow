@@ -23,8 +23,7 @@ def _ai(content: str, pending=None):
     from services.agent_runtime.navigation import PENDING_NAVIGATION_KEY
 
     return SimpleNamespace(
-        type="ai",
-        content=content,
+        type="ai", content=content,
         additional_kwargs={PENDING_NAVIGATION_KEY: pending} if pending else {},
     )
 
@@ -45,13 +44,10 @@ def test_received_money_question_discovers_transaction_analysis_candidate():
     assert transaction["auto_resolve"] is False
 
 
-@pytest.mark.parametrize(
-    "utterance",
-    [
-        "how much do I spend on coffee each month?",
-        "do I have any spendings on transport?",
-    ],
-)
+@pytest.mark.parametrize("utterance", [
+    "how much do I spend on coffee each month?",
+    "do I have any spendings on transport?",
+])
 def test_ordinary_spending_paraphrases_surface_transaction_analysis_candidate(utterance):
     candidates = discover_intent_candidates(utterance, limit=8)
     transaction = next(item for item in candidates if item["intent_id"] == "TRANSACTION_ANALYSIS")
@@ -62,9 +58,7 @@ def test_ordinary_spending_paraphrases_surface_transaction_analysis_candidate(ut
 def test_latest_transaction_explanation_is_a_semantic_hint_not_a_transaction_list_or_detail_fast_path():
     utterance = "Explain my latest transaction"
     candidates = discover_intent_candidates(utterance, limit=5)
-    transaction = next(
-        item for item in candidates if item["intent_id"] == "TRANSACTION_EXPLANATION"
-    )
+    transaction = next(item for item in candidates if item["intent_id"] == "TRANSACTION_EXPLANATION")
     assert transaction["match_kind"] == "semantic_phrase"
     assert transaction["auto_resolve"] is False
     assert classify_canonical_read_intent(utterance) is None
@@ -127,11 +121,7 @@ def test_transaction_semantic_selector_accepts_unlisted_paraphrase_with_exact_cu
         slots={"transaction_selector": "latest"},
         evidence=[
             TaskEvidence(field="intent", source="current_turn", quote=utterance),
-            TaskEvidence(
-                field="transaction_selector",
-                source="current_turn",
-                quote="the payment I made most recently",
-            ),
+            TaskEvidence(field="transaction_selector", source="current_turn", quote="the payment I made most recently"),
         ],
     )
     planned = plan_interpreted_task(
@@ -225,9 +215,7 @@ def test_explicit_unsupported_transaction_selector_is_not_replaced_by_latest_def
         slots={"transaction_selector": "first"},
         evidence=[
             TaskEvidence(field="intent", source="current_turn", quote=utterance),
-            TaskEvidence(
-                field="transaction_selector", source="current_turn", quote="first transaction"
-            ),
+            TaskEvidence(field="transaction_selector", source="current_turn", quote="first transaction"),
         ],
     )
     planned = plan_interpreted_task(
@@ -246,9 +234,9 @@ def test_principal_interest_and_apr_concepts_have_direct_registered_academy_guid
 
     answer = academy_direct_guidance_for_request("Explain principal, interest and APR.")
     assert answer
-    assert "**Principal**" in answer
-    assert "**Interest**" in answer
-    assert "**APR (Annual Percentage Rate)**" in answer
+    assert "Principal is the amount borrowed" in answer
+    assert "interest is the cost of borrowing it" in answer
+    assert "APR is intended to express" in answer
 
 
 def test_financial_health_uses_customer_labels_without_claiming_a_trend_or_changing_ratios():
@@ -265,25 +253,21 @@ def test_financial_health_uses_customer_labels_without_claiming_a_trend_or_chang
     }
     for status, expected in labels.items():
         text = render_financial_health_explanation(
-            {
-                "positions": [
-                    {
-                        "currency": "EUR",
-                        "status": status,
-                        "recorded_equity_minor": 100_000,
-                        "recorded_deposit_assets_minor": 200_000,
-                        "total_recorded_liabilities_minor": 100_000,
-                        "loan_liabilities_minor": 100_000,
-                        "loan_to_equity_bps": 10_000,
-                        "debt_to_assets_bps": 5_000,
-                    }
-                ]
-            },
+            {"positions": [{
+                "currency": "EUR", "status": status,
+                "recorded_equity_minor": 100_000,
+                "recorded_deposit_assets_minor": 200_000,
+                "total_recorded_liabilities_minor": 100_000,
+                "loan_liabilities_minor": 100_000,
+                "loan_to_equity_bps": 10_000,
+                "debt_to_assets_bps": 5_000,
+            }]},
             "explain my financial health",
         )
         assert expected in text
-        assert "cannot establish whether your position is improving or worsening" in text
-        assert "Total liabilities / recorded deposit assets" in text
+        assert "cannot show a trend" in text
+        assert "liabilities / deposits" in text
+        assert len(text.split()) < 90
 
 
 def test_academy_pronoun_navigation_resolves_only_a_unique_preceding_workspace_reference():
@@ -298,15 +282,10 @@ def test_academy_pronoun_navigation_resolves_only_a_unique_preceding_workspace_r
         _human("What is Academy?", "human-1"),
         _ai("Academy is the learning workspace where you can explore financial concepts."),
         _human("go to", "human-2"),
-        _ai(
-            "Which ORAIflow workspace would you like me to open? Available workspaces: Overview, Accounts, Academy."
-        ),
+        _ai("Which ORAIflow workspace would you like me to open? Available workspaces: Overview, Accounts, Academy."),
         _human("show me its page", "human-3"),
     ]
-    assert (
-        resolve_workspace_request("show me its page", messages=after_navigation_clarification)
-        == "Academy"
-    )
+    assert resolve_workspace_request("show me its page", messages=after_navigation_clarification) == "Academy"
 
     controls = [
         _human("What is Controls & audit?", "human-4"),
@@ -342,36 +321,26 @@ def test_demo_loan_feature_flag_is_passed_into_the_mcp_container():
 
 
 @pytest.mark.asyncio
-async def test_long_academy_credit_score_explanation_is_chunked_by_existing_agui_streamer():
+async def test_concise_academy_credit_score_answer_streams_in_small_chunks():
     from services.agent_runtime.academy import academy_direct_guidance_for_request
     from services.agent_runtime.streaming import stream_text_events
 
     explanation = academy_direct_guidance_for_request("What is my current scoring?")
-    assert explanation and len(explanation) > 100
-    start = SimpleNamespace(
-        type=SimpleNamespace(value="TEXT_MESSAGE_START"), message_id="academy-1", role="assistant"
-    )
-    content = SimpleNamespace(
-        type=SimpleNamespace(value="TEXT_MESSAGE_CONTENT"),
-        message_id="academy-1",
-        role="assistant",
-        delta=explanation,
-    )
-    end = SimpleNamespace(
-        type=SimpleNamespace(value="TEXT_MESSAGE_END"), message_id="academy-1", role="assistant"
-    )
+    assert explanation and len(explanation.split()) < 100
+    start = SimpleNamespace(type=SimpleNamespace(value="TEXT_MESSAGE_START"), message_id="academy-1", role="assistant")
+    content = SimpleNamespace(type=SimpleNamespace(value="TEXT_MESSAGE_CONTENT"), message_id="academy-1", role="assistant", delta=explanation)
+    end = SimpleNamespace(type=SimpleNamespace(value="TEXT_MESSAGE_END"), message_id="academy-1", role="assistant")
 
     async def source():
         yield start
         yield content
         yield end
 
-    streamed = [
-        item async for item in stream_text_events(source(), target_chars=24, delay_seconds=0)
-    ]
+    streamed = [item async for item in stream_text_events(source(), target_chars=24, delay_seconds=0)]
     chunks = [item for item in streamed if "TEXT_MESSAGE_CONTENT" in item.type.value]
     assert len(chunks) > 1
     assert "".join(item.delta for item in chunks) == explanation
+
 
 
 def test_monthly_coffee_question_compiles_month_grouping_and_ninety_day_window():
@@ -403,18 +372,15 @@ def test_monthly_coffee_question_compiles_month_grouping_and_ninety_day_window()
     assert planned["arguments"]["flow"] == "outflows"
 
 
-@pytest.mark.parametrize(
-    "grouping_phrase",
-    [
-        "by month",
-        "by months",
-        "each month",
-        "every month",
-        "month by month",
-        "month-by-month",
-        "monthly",
-    ],
-)
+@pytest.mark.parametrize("grouping_phrase", [
+    "by month",
+    "by months",
+    "each month",
+    "every month",
+    "month by month",
+    "month-by-month",
+    "monthly",
+])
 def test_coffee_month_grouping_phrases_never_leak_into_merchant_filter(grouping_phrase):
     utterance = f"How much do I spend on coffee {grouping_phrase}?"
     task = InterpretedTask(
@@ -477,5 +443,129 @@ def test_transport_spending_question_compiles_recorded_category_filter():
     )
     assert planned["status"] == "PLANNED"
     assert planned["semantic_values"]["flow"] == "outflows"
-    assert planned["arguments"]["category_query"] == "transport"
+    assert planned["arguments"]["category_query"] == "TRANSPORT"
+    assert "merchant_query" not in planned["arguments"]
+
+
+def test_exact_registered_coffee_description_uses_existing_fast_path_without_changing_category():
+    from services.agent_runtime.intent_contracts import discover_intent_candidates
+    from services.agent_runtime.task_interpretation import safe_transaction_analysis_assessment
+
+    utterance = "How much did I spend on coffee this month?"
+    assessment = safe_transaction_analysis_assessment(
+        utterance, discover_intent_candidates(utterance),
+    )
+    assert assessment is not None
+    planned = plan_interpreted_task(
+        assessment.tasks[0],
+        sources={"current_turn": utterance, "conversation": utterance},
+        messages=[_human(utterance, "coffee-fast-path")],
+        context={},
+    )
+    assert planned["status"] == "PLANNED", planned
+    assert planned["arguments"]["merchant_query"] == "coffee"
+    assert "category_query" not in planned["arguments"]
+    assert planned["arguments"]["flow"] == "outflows"
+
+
+def test_registered_category_synonyms_compile_to_one_canonical_filter_and_fast_path():
+    from services.agent_runtime.task_interpretation import safe_transaction_analysis_assessment
+
+    cases = (
+        ("How much did I spend on transport this month?", "TRANSPORT"),
+        ("How much did I spend on transit this month?", "TRANSPORT"),
+        ("How much did I spend on public transit this month?", "TRANSPORT"),
+        ("How much did I spend on groceries this month?", "GROCERIES"),
+        ("How much did I spend on restaurants this month?", "DINING"),
+    )
+    for index, (utterance, expected_category) in enumerate(cases):
+        candidates = discover_intent_candidates(utterance)
+        assessment = safe_transaction_analysis_assessment(utterance, candidates)
+        assert assessment is not None, utterance
+        planned = plan_interpreted_task(
+            assessment.tasks[0],
+            sources={"current_turn": utterance, "conversation": utterance},
+            messages=[_human(utterance, f"category-{index}")],
+            context={},
+        )
+        assert planned["status"] == "PLANNED", planned
+        assert planned["arguments"]["category_query"] == expected_category
+        assert "merchant_query" not in planned["arguments"]
+        assert planned["arguments"]["flow"] == "outflows"
+
+
+def test_each_registered_spending_category_uses_the_existing_deterministic_fast_path():
+    from services.agent_runtime.task_interpretation import safe_transaction_analysis_assessment
+    from shared.contracts.registry import get_registry
+
+    catalogue = (
+        get_registry()["intents"]["TRANSACTION_ANALYSIS"]["execution_plan"]
+        ["entity_extractors"]["category_query"]["canonical_categories"]
+    )
+    for index, (canonical, aliases) in enumerate(catalogue.items()):
+        utterance = f"How much did I spend on {aliases[0]} this month?"
+        assessment = safe_transaction_analysis_assessment(
+            utterance, discover_intent_candidates(utterance),
+        )
+        assert assessment is not None, (canonical, utterance)
+        planned = plan_interpreted_task(
+            assessment.tasks[0],
+            sources={"current_turn": utterance, "conversation": utterance},
+            messages=[_human(utterance, f"category-catalogue-{index}")],
+            context={},
+        )
+        assert planned["status"] == "PLANNED", (canonical, planned)
+        assert planned["arguments"]["category_query"] == canonical
+        assert "merchant_query" not in planned["arguments"]
+
+
+def test_multi_category_request_requires_clarification_instead_of_dropping_a_filter():
+    from services.agent_runtime.task_interpretation import safe_transaction_analysis_assessment
+
+    utterance = "How much did I spend on food and transport this month?"
+    assert safe_transaction_analysis_assessment(
+        utterance, discover_intent_candidates(utterance),
+    ) is None
+    task = InterpretedTask(
+        intent_id="TRANSACTION_ANALYSIS",
+        requested_outcome="INFORMATION",
+        intent_confidence=0.98,
+        entities={"category_query": "FOOD"},
+        evidence=[
+            TaskEvidence(field="intent", source="current_turn", quote=utterance),
+            TaskEvidence(field="category_query", source="current_turn", quote="food"),
+        ],
+    )
+    planned = plan_interpreted_task(
+        task,
+        sources={"current_turn": utterance, "conversation": utterance},
+        messages=[_human(utterance)],
+        context={},
+    )
+    assert planned["status"] == "CLARIFICATION_REQUIRED"
+    assert planned["reason_code"] == "MULTIPLE_TRANSACTION_CATEGORIES_UNSUPPORTED"
+    assert planned["missing_fields"] == ["category_query"]
+    assert "arguments" not in planned
+
+
+def test_category_alias_overrides_a_model_misclassified_merchant_with_grounded_evidence():
+    utterance = "How much did I spend on transit this month?"
+    task = InterpretedTask(
+        intent_id="TRANSACTION_ANALYSIS",
+        requested_outcome="INFORMATION",
+        intent_confidence=0.98,
+        entities={"merchant_query": "transit"},
+        evidence=[
+            TaskEvidence(field="intent", source="current_turn", quote=utterance),
+            TaskEvidence(field="merchant_query", source="current_turn", quote="transit"),
+        ],
+    )
+    planned = plan_interpreted_task(
+        task,
+        sources={"current_turn": utterance, "conversation": utterance},
+        messages=[_human(utterance)],
+        context={},
+    )
+    assert planned["status"] == "PLANNED", planned
+    assert planned["arguments"]["category_query"] == "TRANSPORT"
     assert "merchant_query" not in planned["arguments"]

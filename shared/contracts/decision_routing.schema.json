@@ -4,12 +4,6 @@
       "additionalProperties": false,
       "description": "Thresholds and fallback rules for interpretation confidence assessment.",
       "properties": {
-        "confidence_grants_authority": {
-          "const": false,
-          "default": false,
-          "title": "Confidence Grants Authority",
-          "type": "boolean"
-        },
         "configuration_source": {
           "const": "ORAI_CONFIDENCE_GATE_MODE",
           "title": "Configuration Source",
@@ -19,6 +13,12 @@
           "const": "observe",
           "default": "observe",
           "title": "Default Mode",
+          "type": "string"
+        },
+        "observe_behavior": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Observe Behavior",
           "type": "string"
         },
         "enforce_behavior": {
@@ -32,11 +32,11 @@
           "title": "Low Confidence Behavior",
           "type": "string"
         },
-        "observe_behavior": {
-          "maxLength": 300,
-          "minLength": 1,
-          "title": "Observe Behavior",
-          "type": "string"
+        "confidence_grants_authority": {
+          "const": false,
+          "default": false,
+          "title": "Confidence Grants Authority",
+          "type": "boolean"
         }
       },
       "required": [
@@ -46,6 +46,132 @@
         "low_confidence_behavior"
       ],
       "title": "ConfidencePolicy",
+      "type": "object"
+    },
+    "ConversationResolutionPolicy": {
+      "additionalProperties": false,
+      "description": "Shared engine policy; domain profiles configure strategies, not algorithms.",
+      "properties": {
+        "deterministic_confidence_threshold": {
+          "maximum": 1.0,
+          "minimum": 0.95,
+          "title": "Deterministic Confidence Threshold",
+          "type": "number"
+        },
+        "use_existing_interpretation_call": {
+          "const": true,
+          "default": true,
+          "title": "Use Existing Interpretation Call",
+          "type": "boolean"
+        },
+        "model_decisions_grant_authority": {
+          "const": false,
+          "default": false,
+          "title": "Model Decisions Grant Authority",
+          "type": "boolean"
+        },
+        "profiles": {
+          "items": {
+            "$ref": "#/$defs/ConversationResolutionProfile"
+          },
+          "maxItems": 12,
+          "minItems": 3,
+          "title": "Profiles",
+          "type": "array"
+        }
+      },
+      "required": [
+        "deterministic_confidence_threshold",
+        "profiles"
+      ],
+      "title": "ConversationResolutionPolicy",
+      "type": "object"
+    },
+    "ConversationResolutionProfile": {
+      "additionalProperties": false,
+      "description": "Domain configuration for deterministic-first conversational resolution.",
+      "properties": {
+        "profile_id": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Profile Id",
+          "type": "string"
+        },
+        "context_types": {
+          "items": {
+            "enum": [
+              "assistant_offer",
+              "pending_task",
+              "selection",
+              "active_topic"
+            ],
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "title": "Context Types",
+          "type": "array"
+        },
+        "deterministic_strategies": {
+          "items": {
+            "enum": [
+              "binary_confirmation",
+              "exact_registered_selection"
+            ],
+            "type": "string"
+          },
+          "maxItems": 4,
+          "title": "Deterministic Strategies",
+          "type": "array"
+        },
+        "model_context_fields": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Model Context Fields",
+          "type": "array"
+        },
+        "allowed_deterministic_actions": {
+          "items": {
+            "enum": [
+              "ACCEPT_CONTEXT",
+              "DECLINE_CONTEXT",
+              "SELECT_CANDIDATE"
+            ],
+            "type": "string"
+          },
+          "maxItems": 3,
+          "title": "Allowed Deterministic Actions",
+          "type": "array"
+        },
+        "allowed_llm_actions": {
+          "items": {
+            "enum": [
+              "ACCEPT_CONTEXT",
+              "DECLINE_CONTEXT",
+              "CONTINUE_CONTEXT",
+              "MODIFY_CONTEXT",
+              "ANSWER_CLARIFICATION",
+              "NEW_REQUEST",
+              "CHANGE_TOPIC",
+              "ASK_CLARIFICATION",
+              "SELECT_CANDIDATE"
+            ],
+            "type": "string"
+          },
+          "maxItems": 9,
+          "minItems": 1,
+          "title": "Allowed Llm Actions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "profile_id",
+        "context_types",
+        "allowed_llm_actions"
+      ],
+      "title": "ConversationResolutionProfile",
       "type": "object"
     },
     "InterpreterPolicy": {
@@ -65,12 +191,6 @@
           "title": "Format Recovery Calls",
           "type": "integer"
         },
-        "may_authorize_actions": {
-          "const": false,
-          "default": false,
-          "title": "May Authorize Actions",
-          "type": "boolean"
-        },
         "may_select_capabilities": {
           "const": false,
           "default": false,
@@ -83,10 +203,16 @@
           "title": "May Select Tools",
           "type": "boolean"
         },
-        "must_not_treat_empty_candidate_shortlist_as_out_of_scope": {
+        "may_authorize_actions": {
+          "const": false,
+          "default": false,
+          "title": "May Authorize Actions",
+          "type": "boolean"
+        },
+        "must_receive_decision_map": {
           "const": true,
           "default": true,
-          "title": "Must Not Treat Empty Candidate Shortlist As Out Of Scope",
+          "title": "Must Receive Decision Map",
           "type": "boolean"
         },
         "must_preserve_all_supported_tasks": {
@@ -95,10 +221,10 @@
           "title": "Must Preserve All Supported Tasks",
           "type": "boolean"
         },
-        "must_receive_decision_map": {
+        "must_not_treat_empty_candidate_shortlist_as_out_of_scope": {
           "const": true,
           "default": true,
-          "title": "Must Receive Decision Map",
+          "title": "Must Not Treat Empty Candidate Shortlist As Out Of Scope",
           "type": "boolean"
         }
       },
@@ -109,6 +235,18 @@
       "additionalProperties": false,
       "description": "Declarative route considered before model-backed task interpretation.",
       "properties": {
+        "id": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "priority": {
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Priority",
+          "type": "integer"
+        },
         "enabled": {
           "default": true,
           "title": "Enabled",
@@ -127,18 +265,6 @@
           ],
           "title": "Handler",
           "type": "string"
-        },
-        "id": {
-          "maxLength": 80,
-          "minLength": 1,
-          "title": "Id",
-          "type": "string"
-        },
-        "priority": {
-          "maximum": 1000,
-          "minimum": 0,
-          "title": "Priority",
-          "type": "integer"
         },
         "purpose": {
           "maxLength": 400,
@@ -160,17 +286,18 @@
       "additionalProperties": false,
       "description": "Declarative route from a resolved task class to its registered execution owner.",
       "properties": {
-        "applicable_confidence_dimensions": {
-          "items": {
-            "enum": [
-              "intent",
-              "slot",
-              "entity"
-            ],
-            "type": "string"
-          },
-          "title": "Applicable Confidence Dimensions",
-          "type": "array"
+        "task_class": {
+          "enum": [
+            "resource",
+            "mcp_read",
+            "presentation",
+            "workflow",
+            "frontend_action",
+            "clarification",
+            "unsupported"
+          ],
+          "title": "Task Class",
+          "type": "string"
         },
         "handler": {
           "enum": [
@@ -184,6 +311,18 @@
           ],
           "title": "Handler",
           "type": "string"
+        },
+        "applicable_confidence_dimensions": {
+          "items": {
+            "enum": [
+              "intent",
+              "slot",
+              "entity"
+            ],
+            "type": "string"
+          },
+          "title": "Applicable Confidence Dimensions",
+          "type": "array"
         },
         "low_confidence_behavior": {
           "enum": [
@@ -203,19 +342,6 @@
           "minLength": 1,
           "title": "Purpose",
           "type": "string"
-        },
-        "task_class": {
-          "enum": [
-            "resource",
-            "mcp_read",
-            "presentation",
-            "workflow",
-            "frontend_action",
-            "clarification",
-            "unsupported"
-          ],
-          "title": "Task Class",
-          "type": "string"
         }
       },
       "required": [
@@ -228,27 +354,29 @@
       "type": "object"
     }
   },
-  "$id": "https://oraiflow.local/contracts/decision-routing/1.0.0/schema.json",
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Validated configuration for deterministic pre-assessment and task dispatch.",
   "properties": {
-    "confidence": {
-      "$ref": "#/$defs/ConfidencePolicy"
-    },
-    "description": {
-      "maxLength": 500,
-      "minLength": 1,
-      "title": "Description",
+    "schema_version": {
+      "const": "1.0.0",
+      "title": "Schema Version",
       "type": "string"
-    },
-    "interpreter": {
-      "$ref": "#/$defs/InterpreterPolicy"
     },
     "policy_id": {
       "maxLength": 80,
       "minLength": 1,
       "title": "Policy Id",
+      "type": "string"
+    },
+    "revision": {
+      "minimum": 1,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "description": {
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Description",
       "type": "string"
     },
     "pre_assessment_routes": {
@@ -260,16 +388,6 @@
       "title": "Pre Assessment Routes",
       "type": "array"
     },
-    "revision": {
-      "minimum": 1,
-      "title": "Revision",
-      "type": "integer"
-    },
-    "schema_version": {
-      "const": "1.0.0",
-      "title": "Schema Version",
-      "type": "string"
-    },
     "task_dispatch": {
       "items": {
         "$ref": "#/$defs/TaskDispatchRoute"
@@ -278,6 +396,15 @@
       "minItems": 7,
       "title": "Task Dispatch",
       "type": "array"
+    },
+    "interpreter": {
+      "$ref": "#/$defs/InterpreterPolicy"
+    },
+    "confidence": {
+      "$ref": "#/$defs/ConfidencePolicy"
+    },
+    "conversation_resolution": {
+      "$ref": "#/$defs/ConversationResolutionPolicy"
     }
   },
   "required": [
@@ -288,8 +415,11 @@
     "pre_assessment_routes",
     "task_dispatch",
     "interpreter",
-    "confidence"
+    "confidence",
+    "conversation_resolution"
   ],
   "title": "DecisionRoutingPolicy",
-  "type": "object"
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://oraiflow.local/contracts/decision-routing/1.0.0/schema.json"
 }

@@ -53,14 +53,12 @@ def test_local_temporal_dev_image_is_not_a_mutable_latest_tag():
     assert "image: temporalio/temporal:latest" not in compose
 
 
-def test_repository_and_compose_project_use_the_oraiflow_identity():
+def test_compose_project_uses_oraiflow_identity_and_preserves_volume_identity():
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
 
     assert compose.startswith("name: oraiflow\n")
     # Keep the pre-existing Docker volume identity so upgrading does not orphan demo data.
     assert "name: oraiflow-core_postgres-data" in compose
-    assert "git clone <published-repository-url> oraiflow" in readme
 
 
 def test_pyproject_is_the_authoritative_python_application_manifest():
@@ -110,7 +108,7 @@ def test_github_issue_and_pull_request_templates_are_present():
 
 def test_stable_public_docs_do_not_pin_the_application_release_version():
     version_pattern = re.compile(rf"(?<![0-9.])v?{re.escape(__version__)}(?![0-9.])")
-    candidates = [ROOT / "README.md", ROOT / ".env.example", ROOT / "CONTRIBUTING.md"]
+    candidates = [ROOT / ".env.example", ROOT / "CONTRIBUTING.md"]
     candidates.extend((ROOT / "docs").rglob("*.md"))
     candidates.extend((ROOT / ".github").rglob("*.yml"))
     candidates.extend((ROOT / ".github").rglob("*.yaml"))

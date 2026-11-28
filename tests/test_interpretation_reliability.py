@@ -23,6 +23,7 @@ from services.agent_runtime.task_planner import plan_interpreted_task
 from services.agent_runtime.workspace_knowledge import workspace_help_for_request
 from shared.contracts.registry import get_registry
 
+
 FINANCIAL_HEALTH_QUESTION = (
     "Explain my Financial Health badge. What does my recorded loan-to-equity ratio mean, "
     "and what could improve or worsen it?"
@@ -73,9 +74,7 @@ def test_academy_prompt_catalogue_does_not_match_transfer_stopwords():
 
 
 def test_academy_prompt_catalogue_includes_both_sides_of_credit_score_comparison():
-    topic_ids = {
-        item["topic_id"] for item in academy_prompt_catalogue(query=CREDIT_COMPARISON_QUESTION)
-    }
+    topic_ids = {item["topic_id"] for item in academy_prompt_catalogue(query=CREDIT_COMPARISON_QUESTION)}
     assert "CREDIT_SCORE_BASICS" in topic_ids
     assert "FINANCIAL_HEALTH_BADGE" in topic_ids
 
@@ -83,9 +82,7 @@ def test_academy_prompt_catalogue_includes_both_sides_of_credit_score_comparison
 def test_workspace_prompt_catalogue_does_not_treat_credit_or_loan_to_equity_as_workspace_request():
     assert workspace_prompt_catalogue(query=CREDIT_COMPARISON_QUESTION) == []
     assert workspace_prompt_catalogue(query=FINANCIAL_HEALTH_QUESTION) == []
-    assert [
-        item["workspace_id"] for item in workspace_prompt_catalogue(query="what is Academy?")
-    ] == ["Academy"]
+    assert [item["workspace_id"] for item in workspace_prompt_catalogue(query="what is Academy?")] == ["Academy"]
 
 
 def test_workspace_questions_resolve_from_registered_catalogue():
@@ -97,46 +94,39 @@ def test_workspace_questions_resolve_from_registered_catalogue():
 
 
 def test_personal_snapshot_requires_topic_local_ownership_reference():
-    assert (
-        academy_personal_snapshot_intent(FINANCIAL_HEALTH_QUESTION)
-        == "FINANCIAL_HEALTH_EXPLANATION"
-    )
+    assert academy_personal_snapshot_intent(FINANCIAL_HEALTH_QUESTION) == "FINANCIAL_HEALTH_EXPLANATION"
     assert academy_personal_snapshot_intent(BORROWING_QUESTION) == "FINANCIAL_HEALTH_EXPLANATION"
-    assert (
-        academy_personal_snapshot_intent(CREDIT_COMPARISON_QUESTION)
-        == "FINANCIAL_HEALTH_EXPLANATION"
-    )
+    assert academy_personal_snapshot_intent(CREDIT_COMPARISON_QUESTION) == "FINANCIAL_HEALTH_EXPLANATION"
     assert academy_personal_snapshot_intent(CASH_FLOW_QUESTION) is None
 
 
 def test_cash_flow_question_uses_maintained_education_without_false_financial_health_read():
     answer = academy_direct_guidance_for_request(CASH_FLOW_QUESTION)
     assert answer is not None
-    assert "Budgeting and cash flow" in answer
+    assert "Cash flow is about timing" in answer
     assert academy_personal_snapshot_intent(CASH_FLOW_QUESTION) is None
 
 
 def test_financial_health_renderer_preserves_general_credit_education_and_personal_snapshot():
     data = {
-        "positions": [
-            {
-                "currency": "EUR",
-                "recorded_equity_minor": 2351830,
-                "recorded_deposit_assets_minor": 2351830,
-                "total_recorded_liabilities_minor": 500000,
-                "loan_liabilities_minor": 500000,
-                "loan_to_equity_bps": 2126,
-                "debt_to_assets_bps": 2126,
-                "status": "LOW_LEVERAGE",
-            }
-        ]
+        "positions": [{
+            "currency": "EUR",
+            "recorded_equity_minor": 2351830,
+            "recorded_deposit_assets_minor": 2351830,
+            "total_recorded_liabilities_minor": 500000,
+            "loan_liabilities_minor": 500000,
+            "loan_to_equity_bps": 2126,
+            "debt_to_assets_bps": 2126,
+            "status": "LOW_LEVERAGE",
+        }]
     }
     answer = render_financial_health_explanation(data, CREDIT_COMPARISON_QUESTION)
-    assert "Credit scores and credit reports" in answer
-    assert "Financial Health badge" in answer
-    assert "Loans / recorded equity" in answer
-    assert "EUR 23,518.30" in answer
-    assert "not a bureau credit score" in answer
+    assert "EUR: Excellent" in answer
+    assert "loans / equity 21.26%" in answer
+    assert "EUR 5,000.00" in answer
+    assert "A bureau score uses credit-history information" in answer
+    assert "cannot show a trend" in answer
+    assert len(answer.split()) < 90
 
 
 def test_provider_native_structured_adapter_is_preferred_when_available():
@@ -161,21 +151,17 @@ def test_direct_assessment_payload_is_strict_and_legacy_nested_payload_is_readab
     payload = {
         "schema_version": "1.0.0",
         "resolution": "RESOLVED",
-        "tasks": [
-            {
-                "intent_id": "TRANSFER_PREPARATION",
-                "requested_outcome": "ACTION",
-                "resolution": "READY",
-                "slots": {"amount": 50, "currency": "EUR"},
-                "entities": {"beneficiary": "John"},
-                "evidence": [
-                    {"field": "intent", "source": "current_turn", "quote": "send 50 EUR to John"}
-                ],
-                "intent_confidence": 0.99,
-                "slot_confidence": 0.98,
-                "entity_confidence": 0.98,
-            }
-        ],
+        "tasks": [{
+            "intent_id": "TRANSFER_PREPARATION",
+            "requested_outcome": "ACTION",
+            "resolution": "READY",
+            "slots": {"amount": 50, "currency": "EUR"},
+            "entities": {"beneficiary": "John"},
+            "evidence": [{"field": "intent", "source": "current_turn", "quote": "send 50 EUR to John"}],
+            "intent_confidence": 0.99,
+            "slot_confidence": 0.98,
+            "entity_confidence": 0.98,
+        }],
     }
     parsed, info = parse_assessment_payload(payload)
     assert parsed is not None
@@ -266,9 +252,7 @@ def test_existing_transfer_parser_can_retain_explicit_amount_and_recipient_witho
     from shared.contact_resolution import extract_contact_transfer_request
 
     parsed = extract_contact_transfer_request(
-        "send 50 to John",
-        {"accounts": []},
-        allow_currency_missing=True,
+        "send 50 to John", {"accounts": []}, allow_currency_missing=True,
     )
     assert parsed is not None
     assert parsed["amount"] == "50"
@@ -292,11 +276,7 @@ def test_explicit_transfer_recovery_is_bounded_and_still_requires_registered_pla
         planned = plan_interpreted_task(
             task,
             sources={"current_turn": text},
-            messages=[
-                SimpleNamespace(
-                    type="human", id=f"turn-{expected_currency or 'none'}", content=text
-                )
-            ],
+            messages=[SimpleNamespace(type="human", id=f"turn-{expected_currency or 'none'}", content=text)],
             context={"accounts": []},
         )
         assert planned["status"] == "PLANNED"
@@ -304,16 +284,63 @@ def test_explicit_transfer_recovery_is_bounded_and_still_requires_registered_pla
         assert planned["arguments"] == {"name_query": "John"}
 
     assert safe_explicit_transfer_assessment("send money later", {"accounts": []}) is None
-    assert (
-        safe_explicit_transfer_assessment("send 50 to my savings account", {"accounts": []}) is None
-    )
+    assert safe_explicit_transfer_assessment("send 50 to my savings account", {"accounts": []}) is None
 
 
 def test_assessment_prompt_explains_confidence_applicability_and_helpful_broad_checkin():
     prompt = build_assessment_prompt(
-        intent_candidates=[],
-        catalogue=task_prompt_catalogue(),
+        intent_candidates=[], catalogue=task_prompt_catalogue(),
     )
     assert "If you extract any slots, provide slot_confidence" in prompt
     assert "broad check-in" in prompt
     assert "overall recorded" in prompt
+
+
+def test_personal_financial_health_snapshot_can_be_composed_with_related_education():
+    from services.agent_runtime.academy import (
+        academy_personal_snapshot_intent,
+        academy_topic_ids_for_personal_request,
+        render_personal_financial_health_response,
+    )
+
+    ratio_question = "Explain my Financial Health badge. What does my recorded loan-to-equity ratio mean, and what could improve or worsen it?"
+    borrowing = "Explain borrowing and leverage in plain language. How does taking another loan affect my recorded Financial Health badge?"
+    credit = "How is a credit score different from my ORAIflow Financial Health badge, and what habits can help maintain a healthy credit history?"
+    assert academy_personal_snapshot_intent(ratio_question) == "FINANCIAL_HEALTH_EXPLANATION"
+    assert academy_personal_snapshot_intent(borrowing) == "FINANCIAL_HEALTH_EXPLANATION"
+    assert academy_personal_snapshot_intent(credit) == "FINANCIAL_HEALTH_EXPLANATION"
+    assert academy_topic_ids_for_personal_request(ratio_question) == ["FINANCIAL_HEALTH_BADGE"]
+    assert academy_topic_ids_for_personal_request(borrowing) == ["BORROWING_AND_LEVERAGE"]
+    assert academy_topic_ids_for_personal_request(credit) == ["CREDIT_SCORE_BASICS"]
+
+    snapshot = {
+        "positions": [{
+            "currency": "EUR", "status": "LOW_LEVERAGE",
+            "loan_liabilities_minor": 500000, "total_recorded_liabilities_minor": 500000,
+            "recorded_deposit_assets_minor": 2628000, "recorded_equity_minor": 2128000,
+            "loan_to_equity_bps": 1903, "debt_to_assets_bps": 1599,
+        }],
+    }
+    ratio_answer = render_personal_financial_health_response(snapshot, ratio_question)
+    borrowing_answer = render_personal_financial_health_response(snapshot, borrowing)
+    credit_answer = render_personal_financial_health_response(snapshot, credit)
+
+    # Personal figures come only from the verified snapshot; general explanation
+    # is composed from the separately authored Knowledge article.
+    assert "EUR 5,000.00" in ratio_answer and "19.03%" in ratio_answer
+    assert "loan principal divided by recorded equity" in ratio_answer
+    assert "improve as loans are repaid or deposits grow" in ratio_answer
+    assert "EUR 5,000.00" in borrowing_answer
+    assert "increases recorded liabilities" in borrowing_answer
+    assert "proceeds remain in a recorded deposit account" in borrowing_answer
+    assert "EUR 5,000.00" in credit_answer
+    assert "A credit report records credit history" in credit_answer
+    assert "paying on time" in credit_answer
+    assert all(len(answer.split()) < 160 for answer in (ratio_answer, borrowing_answer, credit_answer))
+    assert all("Want me to explain either ratio?" not in answer for answer in (ratio_answer, borrowing_answer, credit_answer))
+
+    question = "How can I plan around irregular income?"
+    from services.agent_runtime.academy import academy_catalogue_explanation
+    answer = academy_catalogue_explanation(question)
+    assert answer and question not in answer
+    assert "How do I separate essential and flexible spending?" in answer

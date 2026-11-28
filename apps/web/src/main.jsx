@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import packageMetadata from '../package.json'
 import { createRoot } from 'react-dom/client'
 import {
-  Activity, AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, BadgeCheck, BookOpen, GraduationCap, Landmark, Gauge, PanelsTopLeft,
+  Activity, AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, BadgeCheck, BookOpen, GraduationCap, Landmark, Gauge, PanelsTopLeft, ChevronLeft,
   Banknote, Bell, CalendarClock, Check, CheckCircle2, ChevronDown, CircleHelp,
   Clock3, CreditCard, FileClock, Fingerprint, Home, LockKeyhole, Menu,
   MessageCircle, MoreHorizontal, Plus, RefreshCw, Search, Send, Shield,
@@ -15,6 +15,8 @@ import { capabilitySchema, presentationSchema, presentationContract, executeFron
 import { advanceManualNavigationEpoch, executeNavigationOnce, isNavigationEpochCurrent } from './navigation-actions.js'
 import { transferDraftReplayDecision } from './transfer-action-guard.js'
 import { auditDetailEntries } from './audit-details.js'
+import { KNOWLEDGE_CATALOGUE } from './generated/knowledge.js'
+import { filterKnowledgeArticles, parseKnowledgeArticleLink } from './knowledge-ui.js'
 import { getMessageRevealState, saveMessageRevealState } from './message-stream-state.js'
 import './styles.css'
 import { HERO_ARTWORK_OPTIONS, DEMO_DISCLOSURE_TITLE, DEMO_DISCLOSURE_TEXT } from './demo-presentation.js'
@@ -46,7 +48,7 @@ function readUiSettings() {
       fontSize: ['small', 'standard', 'large'].includes(saved.fontSize) ? saved.fontSize : DEFAULT_UI_SETTINGS.fontSize,
       density: ['comfortable', 'compact'].includes(saved.density) ? saved.density : DEFAULT_UI_SETTINGS.density,
       theme: ['black', 'navy', 'modern-white', 'silver'].includes(saved.theme) ? saved.theme : DEFAULT_UI_SETTINGS.theme,
-      defaultWorkspace: ['Overview', 'Accounts', 'Payments', 'Loans', 'Cards', 'Contacts', 'Activity', 'Academy', 'AI assistant', 'Controls & audit'].includes(saved.defaultWorkspace) ? saved.defaultWorkspace : DEFAULT_UI_SETTINGS.defaultWorkspace,
+      defaultWorkspace: ['Overview', 'Accounts', 'Payments', 'Loans', 'Cards', 'Contacts', 'Activity', 'Academy', 'Knowledge', 'AI assistant', 'Controls & audit'].includes(saved.defaultWorkspace) ? saved.defaultWorkspace : DEFAULT_UI_SETTINGS.defaultWorkspace,
       reducedMotion: saved.reducedMotion === true,
     }
   } catch { return { ...DEFAULT_UI_SETTINGS } }
@@ -212,6 +214,8 @@ function MessageBody({ content, messageId, hideTables = false, progressive = fal
   return <div className="message-body">{lines.map((line, index) => {
     const trimmed = line.trim()
     if (!trimmed) return <div className="message-spacer" key={index} />
+    const knowledgeLink = parseKnowledgeArticleLink(trimmed)
+    if (knowledgeLink) return <div key={index}><a className="message-knowledge-link" href={knowledgeLink.href}>{knowledgeLink.label}<ArrowRight size={12}/></a></div>
     if (/^\|?\s*:?-{2,}/.test(trimmed)) return null
     if (trimmed.includes('|')) {
       if (hideTables) return null
@@ -844,30 +848,83 @@ function LoanDetailsPage({ loans = [] }) {
   </>
 }
 
+function KnowledgePage({ articleId, onArticleChange }) {
+  const [query, setQuery] = useState('')
+  const [categoryId, setCategoryId] = useState('all')
+  const articles = KNOWLEDGE_CATALOGUE.articles || []
+  const categories = KNOWLEDGE_CATALOGUE.categories || []
+  const selectedArticle = articles.find((item) => item.article_id === articleId) || null
+  const visibleArticles = filterKnowledgeArticles(KNOWLEDGE_CATALOGUE, { query, categoryId })
+  const categoryById = Object.fromEntries(categories.map((item) => [item.category_id, item]))
+  const selectArticle = (id) => onArticleChange(id)
+
+  return <>
+    <PageIntro workspaceId="Knowledge" eyebrow="ORAI KNOWLEDGE" title="Knowledge" description="Study clear, maintained explanations at your own pace. Browse topics, examples and related concepts without entering a chat." />
+    <section className="knowledge-shell">
+      <div className="knowledge-toolbar">
+        <div className="knowledge-search"><Search size={16}/><input aria-label="Search Knowledge" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search topics, concepts or examples" /></div>
+        <span className="knowledge-count">{articles.length} reference articles</span>
+      </div>
+      {selectedArticle ? <article className="knowledge-article">
+        <button type="button" className="knowledge-back" onClick={() => onArticleChange(null)}><ChevronLeft size={15}/> All topics</button>
+        <div className="knowledge-article-kicker">{categoryById[selectedArticle.category_id]?.title || 'Knowledge'}</div>
+        <h2>{selectedArticle.title}</h2>
+        <p className="knowledge-article-summary">{selectedArticle.summary}</p>
+        <div className="knowledge-article-content">
+          {(selectedArticle.sections || []).map((section, index) => <section key={`${selectedArticle.article_id}-${index}`}>
+            <h3>{section.heading}</h3>
+            {(section.paragraphs || []).map((paragraph, paragraphIndex) => <p key={paragraphIndex}>{paragraph}</p>)}
+            {Array.isArray(section.bullets) && section.bullets.length > 0 && <ul>{section.bullets.map((item, itemIndex) => <li key={itemIndex}>{item}</li>)}</ul>}
+            {section.example && <div className="knowledge-example"><strong>Example</strong><p>{section.example}</p></div>}
+          </section>)}
+        </div>
+        {Array.isArray(selectedArticle.related_article_ids) && selectedArticle.related_article_ids.length > 0 && <section className="knowledge-related">
+          <h3>Related topics</h3>
+          <div className="knowledge-related-list">{selectedArticle.related_article_ids.map((id) => {
+            const related = articles.find((item) => item.article_id === id)
+            if (!related) return null
+            return <button type="button" key={id} onClick={() => selectArticle(id)}><span><strong>{related.title}</strong><small>{related.summary}</small></span><ArrowRight size={15}/></button>
+          })}</div>
+        </section>}
+      </article> : <>
+        <div className="knowledge-category-tabs" role="group" aria-label="Knowledge categories">
+          <button type="button" className={categoryId === 'all' ? 'active' : ''} onClick={() => setCategoryId('all')}>All topics</button>
+          {categories.map((category) => <button type="button" key={category.category_id} className={categoryId === category.category_id ? 'active' : ''} onClick={() => setCategoryId(category.category_id)}>{category.title}</button>)}
+        </div>
+        {categoryId === 'all' && !query && <div className="knowledge-category-grid">{categories.map((category) => <button type="button" className="knowledge-category-card" key={category.category_id} onClick={() => setCategoryId(category.category_id)}>
+          <span>{category.article_ids.length} topics</span><strong>{category.title}</strong><small>{category.description}</small><em>Explore category <ArrowRight size={13}/></em>
+        </button>)}</div>}
+        <div className="knowledge-article-grid">{visibleArticles.map((article) => <button type="button" className="knowledge-card" key={article.article_id} onClick={() => selectArticle(article.article_id)}>
+          <span>{categoryById[article.category_id]?.title || 'Reference'}</span><strong>{article.title}</strong><p>{article.summary}</p><em>Read article <ArrowRight size={13}/></em>
+        </button>)}</div>
+        {visibleArticles.length === 0 && <div className="knowledge-empty"><BookOpen size={22}/><strong>No matching articles</strong><p>Try a broader term or choose another category.</p></div>}
+      </>}
+      <div className="knowledge-disclosure">Knowledge articles are general education. Customer-specific ORAIflow figures must come from verified, authenticated records; jurisdiction-specific rules and product terms should be checked with the relevant provider or authority.</div>
+    </section>
+  </>
+}
+
 function AcademyPage({ agent, isReady, copilotkit }) {
   const [suggestionRequest, setSuggestionRequest] = useState(null)
   const startTopic = (topic) => setSuggestionRequest({ id: `academy-${topic.topic_id}-${Date.now()}`, text: topic.starter_prompt })
   return <>
-    <PageIntro workspaceId="Academy" eyebrow="ORAI LEARNING" title="Academy" description="Friendly, practical financial education—grounded in verified ORAIflow data when you ask about your own accounts or recorded leverage." />
-    <div className="academy-layout">
+    <PageIntro workspaceId="Academy" eyebrow="ORAI LEARNING" title="Academy" description="A friendly place to talk through everyday money questions. ORAI keeps explanations focused and can explore the next idea with you." />
+    <div className="academy-conversation-layout">
       <section className="academy-chat-section">
-        <div className="academy-section-heading"><div><span className="academy-heading-icon"><GraduationCap size={20}/></span><div><h2>Learn with ORAI</h2><p>Ask a question, explore a topic or bring your own financial situation.</p></div></div><span className="academy-personal-note">No judgement · clear explanations</span></div>
+        <div className="academy-section-heading"><div><span className="academy-heading-icon"><GraduationCap size={20}/></span><div><h2>Learn with ORAI</h2><p>Ask one question at a time. We can build on it together.</p></div></div><span className="academy-personal-note">Clear · practical · non-judgmental</span></div>
         <CopilotAssistantPanel tall agent={agent} isReady={isReady} copilotkit={copilotkit} suggestionRequest={suggestionRequest}/>
       </section>
-      <section className="academy-topics-section">
-        <div className="academy-section-heading"><div><span className="academy-heading-icon"><BookOpen size={20}/></span><div><h2>Explore learning paths</h2><p>Short topics with practical next steps.</p></div></div></div>
-        <div className="academy-topic-list">{ACADEMY_TOPICS.map((topic) => <article className="academy-topic-card" key={topic.topic_id}>
-          <div className="academy-topic-top"><span>{topic.level || 'Foundations'}</span><span className="academy-topic-marker"><BookOpen size={15}/></span></div>
-          <h3>{topic.title}</h3><p>{topic.description}</p>
-          <ul>{(topic.learning_points || []).slice(0, 3).map((point) => <li key={point}>{point}</li>)}</ul>
-          <button type="button" className="academy-topic-start" onClick={() => startTopic(topic)}>Explore topic <ArrowRight size={14}/></button>
-        </article>)}</div>
+      <section className="academy-quick-topics">
+        <div className="academy-section-heading"><div><span className="academy-heading-icon"><BookOpen size={20}/></span><div><h2>Start with a topic</h2><p>Choose a subject to begin a conversation.</p></div></div></div>
+        <div className="academy-topic-compact-list">{ACADEMY_TOPICS.map((topic) => <button type="button" className="academy-topic-compact" key={topic.topic_id} onClick={() => startTopic(topic)}>
+          <span><strong>{topic.title}</strong><small>{topic.description}</small></span><ArrowRight size={15}/>
+        </button>)}</div>
+        <div className="academy-knowledge-note"><BookOpen size={15}/><span>Looking for a full guide with examples and related topics? Browse the <strong>Knowledge</strong> library.</span></div>
       </section>
     </div>
-    <div className="info-strip workspace-disclosure"><ShieldCheck size={18}/><div><strong>Educational, not a credit decision</strong><p>Academy explains general financial concepts. Personalised ratios and account-specific facts come from read-only, authenticated capabilities. ORAIflow does not calculate a bureau credit score or guarantee any score outcome.</p></div></div>
+    <div className="info-strip workspace-disclosure"><ShieldCheck size={18}/><div><strong>Education, not a financial decision</strong><p>ORAI explains general concepts. Personalised financial facts come from authenticated, read-only capabilities. The Financial Health indicator is not a credit score.</p></div></div>
   </>
 }
-
 
 const ASSISTANT_CAPABILITY_ICONS = Object.freeze({
   wallet: Wallet,
@@ -1147,7 +1204,7 @@ function ProfilePage({ profile, heroBackground, onHeroBackgroundChange, heroBann
           <div className="profile-form-grid preferences-grid">
             <label>Preferred currency<select value={form.preferred_currency} onChange={e => update('preferred_currency', e.target.value)}><option value="EUR">EUR · Euro</option><option value="USD">USD · US Dollar</option><option value="GBP">GBP · Pound Sterling</option></select><small>Saved to your customer profile.</small></label>
             <label>Language<select value={form.language} onChange={e => update('language', e.target.value)}><option value="en">English</option><option value="cs">Čeština</option></select><small>Stored as your preferred language. Interface translation can be expanded independently.</small></label>
-            <label>Start page<select value={uiSettings.defaultWorkspace} onChange={e => updateUi('defaultWorkspace', e.target.value)}><option>Overview</option><option>Accounts</option><option>Payments</option><option>Loans</option><option>Cards</option><option>Contacts</option><option>Activity</option><option>Academy</option><option>AI assistant</option><option>Controls &amp; audit</option></select><small>Opens this workspace the next time the app is loaded.</small></label>
+            <label>Start page<select value={uiSettings.defaultWorkspace} onChange={e => updateUi('defaultWorkspace', e.target.value)}><option>Overview</option><option>Accounts</option><option>Payments</option><option>Loans</option><option>Cards</option><option>Contacts</option><option>Activity</option><option>Academy</option><option>Knowledge</option><option>AI assistant</option><option>Controls &amp; audit</option></select><small>Opens this workspace the next time the app is loaded.</small></label>
           </div>
           <div className="preference-toggle-row"><div className="preference-toggle-copy"><strong>Reduce interface motion</strong><p>Use shorter transitions and disable decorative movement across the workspace.</p></div><label className="switch-control"><input type="checkbox" checked={uiSettings.reducedMotion} onChange={e => updateUi('reducedMotion', e.target.checked)} /><span aria-hidden="true" /></label></div>
           <div className="profile-security-note preference-note"><span><Globe2 size={18} /></span><div><strong>Regional preferences are separate from account balances</strong><p>Changing your preferred currency does not convert funds or alter any ledger balance. Balances continue to use their account currency.</p></div></div>
@@ -1237,7 +1294,7 @@ function App() {
       fontSize: ['small', 'standard', 'large'].includes(next.fontSize) ? next.fontSize : 'standard',
       density: ['comfortable', 'compact'].includes(next.density) ? next.density : 'comfortable',
       theme: ['black', 'navy', 'modern-white', 'silver'].includes(next.theme) ? next.theme : 'navy',
-      defaultWorkspace: ['Overview', 'Accounts', 'Payments', 'Loans', 'Cards', 'Contacts', 'Activity', 'Academy', 'AI assistant', 'Controls & audit'].includes(next.defaultWorkspace) ? next.defaultWorkspace : 'Overview',
+      defaultWorkspace: ['Overview', 'Accounts', 'Payments', 'Loans', 'Cards', 'Contacts', 'Activity', 'Academy', 'Knowledge', 'AI assistant', 'Controls & audit'].includes(next.defaultWorkspace) ? next.defaultWorkspace : 'Overview',
       reducedMotion: next.reducedMotion === true,
     }
     setUiSettings(safe)
@@ -1258,7 +1315,11 @@ function App() {
   const [paymentsPage, setPaymentsPage] = useState(0)
   const [activityPage, setActivityPage] = useState(0)
   const [auditVerification, setAuditVerification] = useState(null)
-  const [activeNav, setActiveNav] = useState(() => readUiSettings().defaultWorkspace)
+  const [activeNav, setActiveNav] = useState(() => {
+    const params = new URLSearchParams(window.location.search)
+    return resolveWorkspace(params.get('workspace')) || readUiSettings().defaultWorkspace
+  })
+  const [knowledgeArticleId, setKnowledgeArticleId] = useState(() => new URLSearchParams(window.location.search).get('article'))
   const navigationActionReceiptsRef = useRef(new Map())
   const navigationActionRuntimeRef = useRef(null)
   const manualNavigationEpochRef = useRef(0)
@@ -1334,6 +1395,15 @@ function App() {
 
   const accounts = overview?.accounts || []
   const selectedAccount = accounts.find((account) => account.account_id === selectedAccountId) || null
+  const changeKnowledgeArticle = (articleId) => {
+    const safeArticleId = typeof articleId === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(articleId) ? articleId : null
+    setKnowledgeArticleId(safeArticleId)
+    const url = new URL(window.location.href)
+    url.searchParams.set('workspace', 'Knowledge')
+    if (safeArticleId) url.searchParams.set('article', safeArticleId)
+    else url.searchParams.delete('article')
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
+  }
   const navigate = (requestedPage, options = {}) => {
     const page = resolveWorkspace(requestedPage)
     if (!page) {
@@ -1358,8 +1428,17 @@ function App() {
       manualNavigationEpochRef.current = advanceManualNavigationEpoch(manualNavigationEpochRef.current)
     }
     if (page === 'Overview') setSelectedAccountId(null)
+    if (page !== 'Knowledge') setKnowledgeArticleId(null)
     if (page !== activeNav) { setPaymentsPage(0); setActivityPage(0) }
     setActiveNav(page)
+    const url = new URL(window.location.href)
+    url.searchParams.set('workspace', page)
+    if (page !== 'Knowledge') {
+      url.searchParams.delete('article')
+    } else if (knowledgeArticleId) {
+      url.searchParams.set('article', knowledgeArticleId)
+    }
+    window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
     setMobileNav(false)
     return true
   }
@@ -1449,7 +1528,7 @@ function App() {
       return executeFrontendCapability('frontend.workspace.navigate', args, async ({ workspace, action_id, navigation_epoch }) => (
         executeNavigationOnce(navigationActionReceiptsRef.current, action_id, async () => {
           const destination = resolveWorkspace(workspace)
-          if (!destination) return { status: 'rejected', reason: `Unsupported workspace '${workspace}'. Available pages are Overview, Accounts, Payments, Cards, Contacts, Activity, AI assistant, and Controls & audit.`, action_id }
+          if (!destination) return { status: 'rejected', reason: `Unsupported workspace '${workspace}'. Available pages are Overview, Accounts, Payments, Loans, Cards, Contacts, Activity, Academy, Knowledge, AI assistant, and Controls & audit.`, action_id }
           const navigated = runtime?.navigate?.(destination, { source: 'agent', expectedEpoch: navigation_epoch })
           if (navigated !== true) return { status: 'rejected', reason: 'The customer changed workspace after this navigation was proposed, or the destination is unavailable. Their current page has been kept.', action_id }
           return { status: 'opened', workspace: destination, action_id }
@@ -1557,6 +1636,8 @@ function App() {
     content = <LoanDetailsPage loans={loans} />
   } else if (activeNav === 'Academy') {
     content = <AcademyPage agent={agent} isReady={isReady} copilotkit={copilotkit} />
+  } else if (activeNav === 'Knowledge') {
+    content = <KnowledgePage articleId={knowledgeArticleId} onArticleChange={changeKnowledgeArticle} />
   } else if (activeNav === 'Contacts') {
     content = <ContactsPage contacts={contacts} onPrepareTransfer={(contact) => {
       const currency = contact.currency || 'EUR'
@@ -1604,6 +1685,7 @@ function App() {
       <div className="nav-label second-label">INTELLIGENCE</div>
       <nav>
         <NavItem icon={GraduationCap} label="Academy" active={activeNav === 'Academy'} onClick={() => navClick('Academy')} />
+        <NavItem icon={BookOpen} label="Knowledge" active={activeNav === 'Knowledge'} onClick={() => navClick('Knowledge')} />
         <NavItem icon={MessageCircle} label="AI assistant" active={activeNav === 'AI assistant'} onClick={() => navClick('AI assistant')} badge="AI" />
         <NavItem icon={ShieldCheck} label="Controls & audit" active={activeNav === 'Controls & audit'} onClick={() => navClick('Controls & audit')} />
       </nav>

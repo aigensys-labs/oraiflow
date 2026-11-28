@@ -42,11 +42,11 @@
 
 ORAIflow Core is a local-first reference implementation for agent-assisted financial workflows. It combines a customer workspace, a natural-language assistant, registered capability contracts, read-only banking data access, a separately controlled command boundary and PostgreSQL outbox-backed workflow orchestration.
 
-## What it contains
+## What the release contains
 
-- **Customer workspace:** React application for overview, deposit accounts, payments, loans, cards, contacts, activity, Academy and audit views. Four selectable, original vector-only banner themes are included as SVG source assets; no raster artwork is shipped.
+- **Customer workspace:** React application for overview, deposit accounts, payments, loans, cards, contacts, activity, Academy, Knowledge, AI assistant and audit views. Four selectable, original vector-only banner themes are included as SVG source assets; no raster artwork is shipped.
 - **Assistant transport:** CopilotKit Runtime and AG-UI connect the browser to the Agent Runtime.
-- **Agent Runtime:** LangGraph-based interpretation, OCCF validation, deterministic task planning and grounded result finalization.
+- **Agent Runtime:** LangGraph-based interpretation, OCCF validation, deterministic task planning and grounded result finalization. A shared, policy-driven Context Resolution Engine resolves clear continuations deterministically and sends uncertain or compound replies through the existing structured LLM interpretation call.
 - **Capability boundary:** MCP exposes authenticated, read-only account, transaction, contact, loan-demo and Financial Health reads.
 - **Banking Kernel:** FastAPI command boundary validates demo identity, previews, policy and explicit customer confirmation independently of the LLM.
 - **Workflow orchestration:** PostgreSQL operational state and the outbox retain accepted work and hand it to the local Temporal development server. Temporal history is disposable when that container is recreated; the current ledger adapter is synthetic PostgreSQL only.

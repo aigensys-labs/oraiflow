@@ -14,7 +14,9 @@ It complements rather than replaces the technical architecture documentation:
 
 The intended audience is anyone designing, implementing, reviewing or evaluating the behavior of the Agent. This is the behavioral contract: what each stage is allowed to understand, decide, carry forward and execute.
 
-**Current contract baseline:** OCCF registry `1.5.17`. This document describes the current implementation, including its limitations and integration requirements. It is not a claim that every configured provider, browser or institution integration has passed end-to-end acceptance.
+**Current contract baseline:** OCCF registry `1.5.25`. This document describes the current implementation, including its limitations and integration requirements. It is not a claim that every configured provider, browser or institution integration has passed end-to-end acceptance.
+
+The current transaction-analysis route includes a bounded pre-assessment read path for one high-confidence exact OCCF semantic-phrase candidate without a merchant/payer selector. It reuses the canonical assessment and planner. Merchant/payer filters stay on the semantic interpretation path; a one-edit merchant normalization is accepted only when the exact token is captured by the registered extractor. A verified single-task aggregate uses deterministic result rendering rather than a second response-composition call.
 
 ## 1. The governing idea
 
@@ -115,9 +117,9 @@ A plan can record `missing_fields`, capability IDs, planned tool names/arguments
 
 The Agent receives the current customer text, conversation/thread identity, message IDs, application context, and any pending task/workflow state.
 
-Before interpreting a new semantic request, the runtime reconciles existing state and current-turn receipts. A pending transfer clarification, navigation confirmation or other registered continuation must not be lost simply because the latest message is short (for example, “the latter”, “Everyday”, or “yes”). The typed `PendingTaskContext` is the authoritative current pending-task wrapper. It carries a versioned state contract; some nested workflow state remains domain-specific and flexible, so this is not yet a claim that every persisted nested state object has a fully typed migration schema.
+Before interpreting a new semantic request, the runtime reconciles authoritative checkpoint state and current-turn receipts. A pending transfer clarification, navigation confirmation or other registered continuation must not be lost merely because the latest message is short (for example, “the latter”, “Everyday” or “yes”). Domain adapters restore only the latest active assistant-owned interaction. For a legacy AG-UI snapshot that lost typed navigation destination state, a narrow compatibility recovery may use the immediately preceding explicit workspace clarification and incomplete navigation request; the reply must resolve to a currently registered workspace. If the validated application context already shows that workspace, the runtime emits a terminal context receipt; otherwise it emits the one registered navigation action. Stale navigation metadata cannot override the immediately pending visible clarification, and a correlated explicit tool result takes precedence over an inferred context receipt.
 
-Stable conversation references are resolved against the actual message IDs available to the runtime. A reference to a message that does not exist in the allowed conversation is not accepted as a valid source.
+Stable conversation references are checked against the actual messages available to the runtime. A reference to a message outside the allowed conversation is not accepted. The typed `PendingTaskContext` is the authoritative envelope for pending tasks, assistant offers and selections. Its top-level lifecycle is versioned; nested domain state remains owned by the relevant workflow/profile and is not claimed to be one universal fully typed schema.
 
 ### Step 1 — Apply only approved pre-assessment routes
 
@@ -149,7 +151,8 @@ When a semantic assessment is needed, the runtime assembles a focused context. I
 - the available workspace catalogue and account names/currencies (not account IDs or balances as free-form model authority);
 - OCCF-derived intent/capability relationships, task classes and catalogue metadata through the compact decision map;
 - bounded candidate-intent hints from the registry's semantic phrases, keywords and deterministic recognition patterns;
-- already validated capability results when relevant to the current task.
+- already validated capability results when relevant to the current task;
+- currently active, profile-filtered `pending_interactions` when a task, offer, selection or active topic may explain a short follow-up.
 
 The decision map is built from the current OCCF registry and Decision Routing Policy. It tells the interpreter what registered intents and resources mean and which task families exist. It does not hand the model raw database records, unrestricted MCP schemas, credentials, customer identifiers, or an executable menu of tools.
 
@@ -209,7 +212,15 @@ The current confidence configuration defaults to `observe`.
 
 Thresholds are intentionally not assigned arbitrary universal values. They must be calibrated by intent/task class and provider against labelled examples before enforce mode is relied upon. The capability dimension is not an interpreter-selected dimension in the current protocol: the runtime derives capability from OCCF. **No confidence value authorizes a banking operation.**
 
-### Step 6 — Derive task class and registered execution plan
+### Contextual message resolution before task planning
+
+Before a validated assessment is dispatched, the Agent may have active pending context such as a task awaiting clarification, an optional assistant offer, a navigation/contact selection or an active educational topic. `shared/conversation_resolution.py` applies the configured deterministic strategy when exactly one eligible context and one high-confidence outcome are present. Otherwise it abstains and the existing structured assessment call receives the profile-approved context.
+
+The assessment may express a typed `conversation_resolution` (`ACCEPT_CONTEXT`, `DECLINE_CONTEXT`, `CONTINUE_CONTEXT`, `MODIFY_CONTEXT`, `ANSWER_CLARIFICATION`, `SELECT_CANDIDATE`, `NEW_REQUEST`, `CHANGE_TOPIC` or `ASK_CLARIFICATION`). It must reference the exact active context whenever the outcome continues or consumes one. The runtime validates the reference and profile-allowed action. A validated continuation is handed to the existing domain owner; a new request/topic proceeds to ordinary task planning. This is semantic context management only: it does not select capabilities or authorize actions.
+
+If no eligible interaction is active, the resolver returns `NO_CONTEXT` and ordinary interpretation proceeds. If one registered deterministic strategy resolves the interaction, the runtime validates and hands it to the existing owner. Otherwise, `NEEDS_INTERPRETATION` sends the allowlisted context to the same already-scheduled structured LLM assessment. The deterministic path is an optimization, not a whitelist. Any uncertain or compound reply proceeds to the same existing LLM interpretation call. See [Contextual Conversation Resolution](CONVERSATION-RESOLUTION.md).
+
+## Step 6 — Derive task class and registered execution plan
 
 For each validated task, the planner resolves the registered intent's `execution_plan` and derives the task class from OCCF metadata. The interpreter does not supply the task class or handler.
 
@@ -217,7 +228,7 @@ Current dispatch classes are:
 
 | Derived task class | Runtime handler | Meaning |
 |---|---|---|
-| `resource` | `registered_resource` | Read a maintained Academy, workspace or assistant capability catalogue resource |
+| `resource` | `registered_resource` | Read a maintained Academy, Knowledge, workspace or assistant capability catalogue resource |
 | `mcp_read` | `occf_read` | Execute a registered authenticated read-only MCP capability |
 | `presentation` | `registered_presentation` | Run registered data preflight and render verified result data |
 | `workflow` | `registered_workflow` | Continue a registered deterministic workflow from typed state |
@@ -225,7 +236,7 @@ Current dispatch classes are:
 | `clarification` | `preserve_and_clarify` | Preserve task identity and valid values; ask for missing/ambiguous information |
 | `unsupported` | `explain_supported_scope` | Explain a supported boundary without inventing an operation |
 
-The runtime resolves the capability from the intent plan, including contact-resolution or supporting capabilities, and validates that the capability is registered and eligible for the current execution path. For example, account overview may require a presentation preflight over registered account reads, while an Academy explanation may use a registered content resource without an MCP call.
+The runtime resolves the capability from the intent plan, including contact-resolution or supporting capabilities, and validates that the capability is registered and eligible for the current execution path. For example, account overview may require a presentation preflight over registered account reads, while an Academy explanation may use a registered content resource without an MCP call. Registered-resource tasks move from `RESOURCE_READY` to the internal terminal `RESOURCE_SERVED` state after the authored response is produced; `RESOURCE_SERVED` is a valid internal `TurnTaskPlanEntry.status_hint` and is not an externally executable capability status.
 
 ### Step 7 — Derive required fields and fill capability arguments
 
@@ -264,7 +275,7 @@ This is a bounded transition helper, not a universal natural-language parser. It
 
 | Task / operation | Owner and contract | Key boundary |
 |---|---|---|
-| Academy/workspace/assistant resource | Maintained resource catalogue and registered intent metadata | Only registered knowledge and product claims are presented |
+| Academy/Knowledge/workspace/assistant resource | Maintained resource catalogue and registered intent metadata | Only registered knowledge and product claims are presented |
 | Account, balance, transaction, contact, loan or Financial Health read | Registered read-only MCP capability over Streamable HTTP | Agent and MCP each validate the operation; MCP derives identity and scopes data server-side |
 | Account/transaction presentation | OCCF presentation contract with required preflight reads | Renderer receives validated current-turn data; model-authored financial props are replaced |
 | Navigation/account selection/filter | Registered frontend capability and current AG-UI browser handler | Browser action is allowlisted presentation state, not banking authority |
@@ -380,7 +391,7 @@ If the phrasing is ambiguous (for example, it could refer to a specific singular
 
 ## 6. Current implementation and known limitations
 
-The current implementation includes the generic transaction-analysis capability, registry-backed monthly/category semantics, the Academy-vs-analysis route precedence guard, extended synthetic local activity fixtures, current-turn AG-UI presentation/action handling, verified saved-contact summaries and transfer replay protection that recognizes a verified draft receipt even when assistant acknowledgement metadata is stripped during transcript serialization. It preserves the rule that browser draft preparation is separate from Banking Kernel preview, customer confirmation, SCA and execution. The transfer path uses stable per-message workflow/action IDs, stable frontend-tool registration and correlated application-context receipts to suppress delayed/replayed draft openings.
+The current implementation includes the generic transaction-analysis capability, registry-backed monthly/category semantics, the Academy-vs-analysis route precedence guard, extended synthetic local activity fixtures, current-turn AG-UI presentation/action handling, verified saved-contact summaries, registered-resource terminal-state validation and navigation context receipts that prevent same-turn re-interpretation after a successful workspace change. Transfer replay protection recognizes a verified draft receipt even when assistant acknowledgement metadata is stripped during transcript serialization. It preserves the rule that browser draft preparation is separate from Banking Kernel preview, customer confirmation, SCA and execution. The transfer path uses stable per-message workflow/action IDs, stable frontend-tool registration and correlated application-context receipts to suppress delayed/replayed draft openings.
 
 The table below distinguishes what exists in source from the verification or maturity still required before relying on it in a real institution deployment.
 
@@ -443,3 +454,14 @@ The implementation is authoritative when code and prose disagree. A documentatio
 ## Current documentation and acceptance ownership
 
 Use [the documentation index](README.md) for the stable product and technical references. The implementation is authoritative when code and prose disagree; verify behavior with the automated tests and the configured deployment path.
+
+### Registered semantic evidence recovery
+
+For bounded enum inputs, the runtime can recover an omitted model slot only when the current customer message contains an exact phrase declared by that field in OCCF `evidence_phrases`, and the corresponding value is in the field's allowed enum. This covers explicit periods and directions such as “last 30 days” and “received”. It does not infer a value from a broad keyword, overwrite a customer phrase with a model default, or select between conflicting phrase evidence. An absent, unmentioned optional field continues to use its registry default.
+
+A single verified `TRANSACTION_ANALYSIS` task uses the deterministic customer summary derived from its validated result envelope. This avoids a second response-model call for a simple aggregate and prevents a malformed prose envelope from hiding a valid analysis result. Multi-task turns continue through the grounded response composer.
+
+
+### Navigation destination selection uses the same contextual resolver
+
+An incomplete request such as “take me there” creates an active typed navigation-selection context with the registered workspace catalogue. An exact label or alias is resolved by the shared deterministic selection strategy. An indirect destination description or a competing context abstains to the existing structured interpreter, which may return `SELECT_CANDIDATE`, `NEW_REQUEST`, `CHANGE_TOPIC` or `ASK_CLARIFICATION`. The runtime validates the active task ID, candidate membership and live workspace registry before delegating to the existing frontend navigation action. The contextual interpreter never emits an action or grants navigation authority.

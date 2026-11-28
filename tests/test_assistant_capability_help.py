@@ -15,10 +15,12 @@ def test_capability_help_is_registered_and_discovered_semantically():
 def test_capability_help_uses_registered_assistant_catalogue():
     answer = assistant_capability_help_for_request("What can you help me with?")
     assert answer is not None
-    assert "Accounts & portfolio" in answer
-    assert "Transactions & activity" in answer
-    assert "Loans & repayments" in answer
-    assert "Transfer preparation" in answer
+    assert "accounts and balances" in answer
+    assert "transactions and spending" in answer
+    assert "loans and repayments" in answer
+    assert "saved contacts and transfer drafts" in answer
+    assert "editable transfer draft" in answer
+    assert len(answer.split()) < 75
 
 
 def test_capability_help_does_not_trigger_for_generic_social_greeting():
@@ -44,7 +46,8 @@ def test_capability_help_variants_resolve_from_registered_semantics():
     ):
         answer = assistant_capability_help_for_request(request)
         assert answer is not None, request
-        assert "Here are the main ways I can help" in answer
+        assert "I can help with" in answer
+        assert len(answer.split()) < 75
 
 
 def test_model_agent_has_no_duplicate_phrase_regex_for_capability_help():

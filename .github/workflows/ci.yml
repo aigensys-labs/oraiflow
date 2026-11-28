@@ -62,6 +62,8 @@ jobs:
         run: uv run --locked python scripts/check_docstrings.py
       - name: Check generated frontend contracts
         run: uv run --locked python scripts/generate_contracts.py --check
+      - name: Check generated Knowledge catalogue
+        run: uv run --locked python scripts/generate_knowledge.py --check
       - name: Run deterministic policy and contract conformance tests
         run: uv run --locked pytest -q
       - name: Validate Compose configuration

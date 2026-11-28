@@ -1,6 +1,6 @@
 # ORAIflow documentation
 
-**OCCF registry:** `1.5.17`
+**OCCF registry:** `1.5.25`
 
 This index is the entry point for the stable documentation shipped with the source repository. The root [README](../README.md) introduces the project and local startup.
 
@@ -9,7 +9,8 @@ This index is the entry point for the stable documentation shipped with the sour
 - [Architecture](ARCHITECTURE.md) — service topology, responsibility boundaries and data flow.
 - [Interpretation and Contract Flow](INTERPRETATION-AND-CONTRACT-FLOW.md) — customer message through validation, planning, execution and final response.
 - [Interpretation Assessment](INTERPRETATION-ASSESSMENT.md) — model-facing schema, evidence, confidence and semantic limitations.
-- [Decision Routing Policy](DECISION-ROUTING-POLICY.md) — bounded pre-assessment routes and their owners.
+- [Decision Routing Policy](DECISION-ROUTING-POLICY.md) — bounded pre-assessment routes, contextual resolution profiles and their owners.
+- [Contextual Conversation Resolution](CONVERSATION-RESOLUTION.md) — the single policy-driven resolver: deterministic when unambiguous, existing LLM interpretation when uncertain, followed by deterministic context validation.
 - [Capability Contracts](CAPABILITY-CONTRACTS.md) — canonical OCCF registry, schemas and capability lifecycle.
 
 ## Customer and domain capabilities
@@ -18,7 +19,9 @@ This index is the entry point for the stable documentation shipped with the sour
 - [Transfer Workflow](TRANSFER-WORKFLOW.md) — contact and source-account resolution, editable draft and approval boundary.
 - [Loan Account](LOAN-ACCOUNT.md) — illustrative liability data and repayment education limits.
 - [Financial Health Methodology](FINANCIAL-HEALTH-METHODOLOGY.md) — recorded-position calculations and label limitations.
-- [Academy](ACADEMY.md) — learning topics and personal-data boundaries.
+- [Academy](ACADEMY.md) — concise, conversation-first financial education and controlled follow-ups.
+- [Knowledge](KNOWLEDGE.md) — browse-first articles, shared content ownership and retrieval behavior.
+- [Response Style](RESPONSE-STYLE.md) — standards for concise, helpful and evidence-led chat answers.
 - [Workspace Knowledge Catalogue](WORKSPACE-KNOWLEDGE-CATALOGUE.md) — workspace purpose, navigation and application context.
 - [Synthetic Demo Data Assumptions](DEMO-DATA-ASSUMPTIONS.md) — sample data coverage and what it does not prove.
 
@@ -27,6 +30,7 @@ This index is the entry point for the stable documentation shipped with the sour
 - [Zero-to-hero local guide](ZERO-TO-HERO.md) — setup, provider connection, smoke tests and troubleshooting.
 - [Configuration](CONFIGURATION.md) — environment variables, service settings and persistence.
 - [Security Boundaries](SECURITY-BOUNDARIES.md) — simulated controls, authority boundaries and prerequisites for real integration.
+- [Audit Trail](AUDIT-TRAIL.md) — append-only event evidence, integer minor-unit storage and customer-readable formatting.
 - [Security Policy](../SECURITY.md) — private vulnerability reporting and sensitive configuration rules.
 - [Contributing](../CONTRIBUTING.md) — change ownership, validation and pull request expectations.
 - [Developer Tools](DEVELOPER-TOOLS.md) — logs, Inspector, timing and diagnostic routes.

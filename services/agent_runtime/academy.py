@@ -4,15 +4,49 @@ This module owns topic matching and educational copy assembly. It does not
 make authorization decisions or perform financial-data reads; personal topics
 only declare which registered intent the Agent Runtime must execute.
 """
-
 from __future__ import annotations
 
 import re
+import uuid
 from typing import Any
 
 from shared.contracts.registry import get_registry
 from services.agent_runtime.intent_contracts import discover_intent_candidates
+from services.agent_runtime.knowledge_base import (
+    article_for_academy_topic, articles_for_academy_topic, load_knowledge_catalogue,
+)
+from services.agent_runtime.message_content import message_content_to_text
+from shared.pending_task import PendingTaskContext, latest_pending_task, message_type, message_value
+from shared.conversation_resolution import (
+    ConversationContextCandidate, binary_confirmation_strategy, resolve_conversation_context,
+)
 
+
+
+def academy_pending_task_context(
+    follow_up: dict[str, str],
+    *,
+    stage: str,
+    status: str = "ACTIVE",
+    source_message_id: str | None = None,
+) -> PendingTaskContext:
+    """Build a fully identified education continuation owned by one response.
+
+    Message identity makes retries/re-serialization stable. A generated fallback
+    is used only when a caller has not yet assigned the assistant message ID.
+    """
+    source_id = str(source_message_id or f"education-{uuid.uuid4().hex}")
+    task_id = f"education-{uuid.uuid5(uuid.NAMESPACE_URL, source_id).hex}"
+    return PendingTaskContext(
+        task_id=task_id,
+        domain="education",
+        interaction_kind="offer",
+        intent_id="ACADEMY_EDUCATION",
+        stage=stage,
+        status=status,
+        source_message_id=source_id,
+        state=dict(follow_up or {}),
+    )
 
 def academy_topic_catalogue() -> dict[str, dict[str, Any]]:
     """Return the registry-backed Academy topic catalogue keyed by stable ID."""
@@ -62,9 +96,7 @@ def academy_topic_matches(text: str, *, limit: int = 3) -> list[tuple[dict[str, 
             continue
         score = 0
         seen_terms: set[str] = set()
-        for keyword in (
-            topic.get("keywords", []) if isinstance(topic.get("keywords", []), list) else []
-        ):
+        for keyword in topic.get("keywords", []) if isinstance(topic.get("keywords", []), list) else []:
             phrase = _normalised_topic_text(str(keyword))
             if not phrase or phrase in seen_terms:
                 continue
@@ -77,19 +109,59 @@ def academy_topic_matches(text: str, *, limit: int = 3) -> list[tuple[dict[str, 
         title = _normalised_topic_text(str(topic.get("title", "")))
         if title and title in query:
             score += 2
+        title_words = title.split()
+        title_phrases = [" ".join(title_words[index:index + 2]) for index in range(len(title_words) - 1)]
+        if any(phrase and f" {phrase} " in f" {query} " for phrase in title_phrases):
+            score += 3
+        # Curated follow-up questions are controlled continuation prompts.
+        # An exact selected question should resolve back to its owning topic,
+        # even when several articles share one Academy topic.
+        for article in articles_for_academy_topic(str(topic.get("topic_id", ""))):
+            if any(
+                (follow_up_phrase := _normalised_topic_text(str(follow_up))) and follow_up_phrase in query
+                for follow_up in article.get("follow_up_questions", [])
+            ):
+                score += 12
+                break
         if score >= 2:
             scored.append((topic, score))
     # Python's stable sort preserves the explicit catalogue order on equal scores.
     scored.sort(key=lambda item: item[1], reverse=True)
-    return scored[: max(1, int(limit))]
+    return scored[:max(1, int(limit))]
+
+
+def academy_topic_ids_for_personal_request(text: str, *, limit: int = 2) -> list[str]:
+    """Select closely related authored topics to accompany a verified personal read."""
+    ranked = academy_topic_matches(text, limit=8)
+    if not ranked:
+        return []
+    best_score = ranked[0][1]
+    selected = [
+        str(topic.get("topic_id", ""))
+        for topic, score in ranked
+        if score >= max(2, best_score - 2) and topic.get("topic_id")
+    ]
+    # The personal snapshot renderer already explains the selected indicator.
+    # When a more specific educational topic is also relevant, omit the generic
+    # snapshot topic from the Knowledge composition to avoid repeating the same
+    # definition and caveats a second time.
+    personal_intent = academy_personal_snapshot_intent(text)
+    if personal_intent and len(selected) > 1:
+        personal_topic_ids = {
+            str(topic.get("topic_id", ""))
+            for topic in academy_topic_catalogue().values()
+            if topic.get("personal_snapshot_topic") is True
+            and str(topic.get("personal_data_intent_id", "")) == personal_intent
+        }
+        specific_topics = [topic_id for topic_id in selected if topic_id not in personal_topic_ids]
+        if specific_topics:
+            selected = specific_topics
+    return selected[:max(1, min(int(limit), 3))]
 
 
 def _topic_query_relevant(text: str, topic: dict[str, Any]) -> bool:
     topic_id = str(topic.get("topic_id", ""))
-    return any(
-        str(item.get("topic_id", "")) == topic_id
-        for item, _score in academy_topic_matches(text, limit=6)
-    )
+    return any(str(item.get("topic_id", "")) == topic_id for item, _score in academy_topic_matches(text, limit=6))
 
 
 def _topic_has_local_personal_reference(text: str, topic: dict[str, Any]) -> bool:
@@ -100,19 +172,12 @@ def _topic_has_local_personal_reference(text: str, topic: dict[str, Any]) -> boo
     to a keyword/title belonging to the topic that declares the read.
     """
     words = _normalised_topic_text(text).split()
-    owner_terms = (
-        get_registry()
-        .get("application_policy", {})
-        .get(
-            "academy_personal_reference_terms",
-            ["my", "mine", "our", "ours", "current", "recorded", "personal"],
-        )
+    owner_terms = get_registry().get("application_policy", {}).get(
+        "academy_personal_reference_terms", ["my", "mine", "our", "ours", "current", "recorded", "personal"],
     )
     owner_positions = {
-        index
-        for index, word in enumerate(words)
-        if word
-        in {token for term in owner_terms for token in _normalised_topic_text(str(term)).split()}
+        index for index, word in enumerate(words)
+        if word in {token for term in owner_terms for token in _normalised_topic_text(str(term)).split()}
     }
     if not owner_positions:
         return False
@@ -123,12 +188,10 @@ def _topic_has_local_personal_reference(text: str, topic: dict[str, Any]) -> boo
         if not term_words:
             continue
         for start in range(0, len(words) - len(term_words) + 1):
-            if words[start : start + len(term_words)] != term_words:
+            if words[start:start + len(term_words)] != term_words:
                 continue
             end = start + len(term_words) - 1
-            if any(
-                min(abs(position - start), abs(position - end)) <= 4 for position in owner_positions
-            ):
+            if any(min(abs(position - start), abs(position - end)) <= 4 for position in owner_positions):
                 return True
     return False
 
@@ -158,16 +221,12 @@ def academy_personal_snapshot_intent(text: str, topic_id: str | None = None) -> 
 
 
 def academy_direct_guidance_for_request(text: str) -> str | None:
-    """Return maintained general education without an unnecessary model call.
+    """Return one concise, maintained chat answer for a general learning request.
 
-    When a relevant topic references personal records, the Agent must first run
-    its registered read and then compose the contextual explanation. Otherwise,
-    all closely related topics explicitly marked catalogue_direct may be shown.
+    Personal-data requests are left to their registered authenticated read path.
+    Broad or comparative topics are not expanded into a mini-article in chat;
+    long-form material lives in the shared Knowledge catalogue.
     """
-    # A strong registered financial-analysis phrase takes precedence over a
-    # weak Academy keyword overlap. Otherwise, a question such as "do I have
-    # any spendings on transport?" can be swallowed by generic cash-flow
-    # education before the transaction interpreter sees it.
     candidates = discover_intent_candidates(text, limit=8)
     if any(
         item.get("intent_id") == "TRANSACTION_ANALYSIS"
@@ -182,19 +241,19 @@ def academy_direct_guidance_for_request(text: str) -> str | None:
         return None
     best_score = ranked[0][1]
     selected = [
-        topic
-        for topic, score in ranked
-        if score >= max(2, best_score - 2)
+        topic for topic, score in ranked
+        if score >= max(2, best_score - 1)
         and str(topic.get("response_policy", "")) == "catalogue_direct"
         and bool(str(topic.get("customer_explanation") or topic.get("description") or "").strip())
-        and bool(
-            topic.get("customer_explanation")
-            or topic.get("description")
-            or topic.get("learning_points")
-        )
-    ][:3]
+    ]
     if not selected:
         return None
+
+    # Only combine two concepts when the customer explicitly asks to compare
+    # them. Otherwise answer the strongest matching topic and let the customer
+    # choose the next conversational step.
+    comparison = bool(re.search(r"\b(compare|comparison|difference|different|versus|vs\.?|both|between)\b", text, re.I))
+    selected = selected[:2] if comparison else selected[:1]
     return academy_catalogue_explanation(
         text,
         topic_ids=[str(topic.get("topic_id", "")) for topic in selected],
@@ -202,47 +261,207 @@ def academy_direct_guidance_for_request(text: str) -> str | None:
     )
 
 
-def academy_catalogue_explanation(
-    text: str,
-    *,
-    topic_ids: list[str] | None = None,
-    require_customer_explanation: bool = False,
-) -> str | None:
-    """Build a safe fallback explanation from registered Academy content."""
+_KNOWLEDGE_DEEP_DIVE_REQUEST = re.compile(
+    r"\b(?:full\s+(?:guide|article)|detailed\s+(?:guide|explanation|steps)|"
+    r"more\s+detail|in[- ]depth|comprehensive\s+guide|worked\s+example|"
+    r"step[- ]by[- ]step|more\s+examples|show\s+(?:me\s+)?(?:an?\s+)?example)\b",
+    re.IGNORECASE,
+)
+
+
+def _selected_academy_topics(
+    text: str, *, topic_ids: list[str] | None = None, require_customer_explanation: bool = False,
+) -> list[dict[str, Any]]:
     catalogue = academy_topic_catalogue()
-    selected: list[dict[str, Any]] = []
     if topic_ids:
         selected = [catalogue[item] for item in topic_ids if item in catalogue]
     else:
         ranked = academy_topic_matches(text, limit=3)
-        if ranked:
+        if not ranked:
+            selected = []
+        else:
             best = ranked[0][1]
-            # Include a close second topic for comparative questions, but avoid
-            # combining loosely related subjects into an unfocused response.
-            selected = [topic for topic, score in ranked if score >= max(2, best - 2)][:3]
+            comparison = bool(re.search(r"\b(compare|comparison|difference|different|versus|vs\.?|both|between)\b", text, re.I))
+            selected = [topic for topic, score in ranked if score >= max(2, best - 1)][:2 if comparison else 1]
     if require_customer_explanation:
-        selected = [
-            topic for topic in selected if str(topic.get("customer_explanation") or "").strip()
-        ]
+        selected = [topic for topic in selected if str(topic.get("customer_explanation") or "").strip()]
+    return selected
+
+
+def academy_follow_up_for_request(
+    text: str, *, topic_ids: list[str] | None = None, require_customer_explanation: bool = False,
+) -> dict[str, str] | None:
+    """Return one curated, bounded follow-up owned by the selected Knowledge article."""
+    selected = _selected_academy_topics(
+        text, topic_ids=topic_ids, require_customer_explanation=require_customer_explanation,
+    )
+    normalized_request = _normalised_topic_text(text)
+    for topic in selected:
+        topic_id = str(topic.get("topic_id", ""))
+        article = article_for_academy_topic(topic_id, text)
+        if not article:
+            continue
+        for question in article.get("follow_up_questions", []):
+            candidate = str(question).strip()
+            if candidate and _normalised_topic_text(candidate) not in normalized_request:
+                return {
+                    "topic_id": topic_id,
+                    "article_id": str(article.get("article_id", "")),
+                    "question": candidate,
+                    "offer": str(article.get("chat_follow_up_offer", "")).strip(),
+                }
+    return None
+
+
+def academy_follow_up_from_offer_text(content: str) -> dict[str, str] | None:
+    """Recover a curated follow-up from visible assistant text if metadata was lost.
+
+    Only authored offer strings or exact authored follow-up questions qualify;
+    arbitrary assistant prose cannot create an education continuation.
+    """
+    text = str(content or "")
+    for article in load_knowledge_catalogue().get("articles", []):
+        authored_offer = str(article.get("chat_follow_up_offer", "")).strip()
+        questions = [str(value).strip() for value in article.get("follow_up_questions", []) if str(value).strip()]
+        selected = next((question for question in questions if question in text), None)
+        if authored_offer and authored_offer in text and questions:
+            return {
+                "topic_id": str(article.get("topic_id", "")),
+                "article_id": str(article.get("article_id", "")),
+                "question": selected or questions[0],
+                "offer": authored_offer,
+            }
+        if selected and "Would you like" in text:
+            return {
+                "topic_id": str(article.get("topic_id", "")),
+                "article_id": str(article.get("article_id", "")),
+                "question": selected,
+                "offer": authored_offer,
+            }
+    return None
+
+
+def academy_is_affirmative_confirmation(text: str) -> bool:
+    """Use the shared binary-resolution strategy for an isolated affirmative."""
+    candidate = ConversationContextCandidate(
+        context_id="academy-offer-probe", profile_id="assistant_offer",
+        context_type="assistant_offer", owner_message_id="academy-offer-probe",
+    )
+    decision = binary_confirmation_strategy(text, candidate)
+    return bool(decision and decision.action == "ACCEPT_CONTEXT")
+
+
+def academy_offer_context_from_transcript(
+    messages: list[Any] | tuple[Any, ...],
+) -> dict[str, Any] | None:
+    """Return the immediately preceding authored offer as a generic context candidate."""
+    items = list(messages or [])
+    latest_human = max(
+        (index for index, item in enumerate(items) if message_type(item) == "human"),
+        default=-1,
+    )
+    if latest_human < 0:
+        return None
+    owner = next((item for item in reversed(items[:latest_human]) if message_type(item) == "ai"), None)
+    if owner is None:
+        return None
+    content = message_content_to_text(message_value(owner, "content", ""))
+    follow_up = academy_follow_up_from_offer_text(content)
+    if not follow_up:
+        return None
+    owner_id = str(message_value(owner, "id", "") or "").strip()
+    if not owner_id:
+        owner_id = f"assistant-offer-{uuid.uuid5(uuid.NAMESPACE_URL, content).hex}"
+    pending = latest_pending_task(items, domain="education")
+    if pending and pending.source_message_id == owner_id:
+        context_id = pending.task_id
+        follow_up = dict(pending.state or follow_up)
+    else:
+        context_id = f"offer-{uuid.uuid5(uuid.NAMESPACE_URL, owner_id).hex}"
+    return {
+        "context_id": context_id,
+        "profile_id": "assistant_offer",
+        "context_type": "assistant_offer",
+        "owner_message_id": owner_id,
+        "status": "ACTIVE",
+        "payload": dict(follow_up),
+    }
+
+
+def academy_follow_up_from_transcript(messages: list[Any] | tuple[Any, ...]) -> dict[str, str] | None:
+    """Resolve only an offer in the immediately preceding assistant message.
+
+    This provides a transport-safe fallback when AG-UI omits custom pending
+    task metadata. A stale offer from earlier conversation history must never
+    capture an unrelated later "yes".
+    """
+    items = list(messages or [])
+    latest_human = max(
+        (index for index, item in enumerate(items) if message_type(item) == "human"),
+        default=len(items),
+    )
+    for item in reversed(items[:latest_human]):
+        if message_type(item) != "ai":
+            continue
+        content = message_content_to_text(message_value(item, "content", ""))
+        if not content.strip():
+            continue
+        return academy_follow_up_from_offer_text(content)
+    return None
+
+
+def academy_follow_up_offer(follow_up: dict[str, str] | None) -> str | None:
+    """Turn an authored follow-up question into a contextual consent-based offer."""
+    if not isinstance(follow_up, dict):
+        return None
+    authored_offer = str(follow_up.get("offer", "")).strip()
+    if authored_offer:
+        return authored_offer
+    question = str(follow_up.get("question", "")).strip()
+    if not question:
+        return None
+    return f"Would you like a practical next step? {question}"
+
+
+def academy_catalogue_explanation(
+    text: str, *, topic_ids: list[str] | None = None, require_customer_explanation: bool = False,
+) -> str | None:
+    """Render concise chat guidance, then offer a controlled optional continuation."""
+    selected = _selected_academy_topics(
+        text, topic_ids=topic_ids, require_customer_explanation=require_customer_explanation,
+    )
     if not selected:
         return None
 
-    parts: list[str] = []
+    answers: list[str] = []
+    primary_article: dict[str, Any] | None = None
     for topic in selected:
-        title = str(topic.get("title") or "Financial learning")
-        explanation = str(topic.get("customer_explanation") or topic.get("description") or "")
-        parts.append(f"**{title}**\n{explanation}")
-        habits = topic.get("practical_habits", [])
-        points = habits if isinstance(habits, list) and habits else topic.get("learning_points", [])
-        if isinstance(points, list) and points:
-            heading = "Habits that can help" if habits else "Key points"
-            parts.append(f"**{heading}**\n" + "\n".join(f"• {item}" for item in points[:5]))
-        limitations = topic.get("limitations", [])
-        if isinstance(limitations, list) and limitations:
-            parts.append(
-                "**A useful boundary**\n" + " ".join(str(item) for item in limitations[:2])
+        topic_id = str(topic.get("topic_id", ""))
+        article = article_for_academy_topic(topic_id, text)
+        if primary_article is None and article:
+            primary_article = article
+        concise = str((article or {}).get("chat_summary") or topic.get("customer_explanation") or topic.get("description") or "").strip()
+        if concise:
+            answers.append(concise)
+    if not answers:
+        return None
+
+    message = " ".join(answers)
+    follow_up = academy_follow_up_for_request(
+        text, topic_ids=[str(topic.get("topic_id", "")) for topic in selected],
+        require_customer_explanation=require_customer_explanation,
+    )
+    offer = academy_follow_up_offer(follow_up)
+    if offer:
+        message += f"\n\n{offer}"
+    if primary_article and _KNOWLEDGE_DEEP_DIVE_REQUEST.search(str(text or "")):
+        article_id = str(primary_article.get("article_id", ""))
+        if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", article_id):
+            message += (
+                f"\n\n[Read more in Knowledge: {primary_article.get('title', 'Knowledge article')}]"
+                f"(/?workspace=Knowledge&article={article_id})"
             )
-    return "\n\n".join(parts)
+    return message
 
 
 def _format_ratio_bps(value: Any) -> str:
@@ -262,97 +481,83 @@ def _format_minor_for_health(value: Any, currency: str) -> str:
 
 
 def render_financial_health_explanation(data: dict[str, Any], customer_text: str) -> str:
-    """Explain Academy concepts alongside a validated recorded-health snapshot.
+    """Explain a validated recorded-health snapshot in a concise chat response.
 
-    The input must be the data member of a validated banking.financial_health
-    result envelope. The renderer does not derive or combine currencies.
+    The normal path surfaces the status and two ratios. A fuller balance
+    breakdown is included only when the customer explicitly asks for detail.
+    Currency positions remain separate and the coverage caveat is never omitted.
     """
-    ranked = academy_topic_matches(customer_text, limit=8)
-    topic_ids: list[str] = []
-    if ranked:
-        best_score = ranked[0][1]
-        topic_ids = [
-            str(topic.get("topic_id", ""))
-            for topic, score in ranked
-            if score >= max(2, best_score - 2)
-        ][:3]
-    if "FINANCIAL_HEALTH_BADGE" not in topic_ids:
-        topic_ids.insert(0, "FINANCIAL_HEALTH_BADGE")
-    education = (
-        academy_catalogue_explanation(
-            customer_text,
-            topic_ids=topic_ids,
-            require_customer_explanation=False,
-        )
-        or "The ORAIflow Financial Health badge is an educational view of recorded leverage, not a credit score."
-    )
-
     positions = data.get("positions") if isinstance(data, dict) else None
-    snapshot_lines: list[str] = []
-    if isinstance(positions, list) and positions:
-        for position in positions:
-            if not isinstance(position, dict):
-                continue
-            currency = str(position.get("currency", "")).upper()
-            if len(currency) != 3 or not currency.isalpha():
-                continue
-            equity = position.get("recorded_equity_minor")
-            assets = position.get("recorded_deposit_assets_minor")
-            liabilities = position.get("total_recorded_liabilities_minor")
-            loans = position.get("loan_liabilities_minor")
-            status = str(position.get("status") or "INSUFFICIENT_DATA")
-            status_labels = {
-                "LOW_LEVERAGE": "Excellent",
-                "MODERATE_LEVERAGE": "Good",
-                "ELEVATED_LEVERAGE": "Needs attention",
-                "HIGH_LEVERAGE": "Warning",
-                "LIABILITIES_MATCH_ASSETS": "Warning — liabilities match recorded assets",
-                "LIABILITIES_EXCEED_ASSETS": "Warning — liabilities exceed recorded assets",
-                "INSUFFICIENT_DATA": "Not enough recorded data",
-            }
-            snapshot_lines.append(
-                f"**{currency} recorded position — {status_labels.get(status, 'Recorded status unavailable')}**\n"
-                f"- Loan liabilities: **{_format_minor_for_health(loans, currency)}**\n"
-                f"- Total recorded liabilities: **{_format_minor_for_health(liabilities, currency)}**\n"
-                f"- Recorded deposit assets: **{_format_minor_for_health(assets, currency)}**\n"
-                f"- Recorded equity: **{_format_minor_for_health(equity, currency)}**\n"
-                f"- Loans / recorded equity: **{_format_ratio_bps(position.get('loan_to_equity_bps'))}**\n"
-                f"- Total liabilities / recorded deposit assets: **{_format_ratio_bps(position.get('debt_to_assets_bps'))}**"
-            )
-    if snapshot_lines:
-        snapshot = "**Your current recorded snapshot**\n" + "\n\n".join(snapshot_lines)
-    else:
-        snapshot = (
-            "**Your current recorded snapshot**\n"
-            "There is not enough usable same-currency account and loan data to calculate a ratio. "
-            "I won't substitute an estimate or combine different currencies."
+    if not isinstance(positions, list) or not positions:
+        return (
+            "I couldn't calculate a same-currency Financial Health view from the available records. "
+            "I won't estimate missing values or combine currencies. This snapshot is not a credit score."
         )
 
-    explanation = (
-        "**How to read the two ratios**\n"
-        "Loans / recorded equity compares loan principal with assets remaining after recorded liabilities. "
-        "It is not the same as the badge's leverage band. The badge status is based on total recorded "
-        "liabilities divided by recorded deposit assets. If recorded equity is zero or negative, "
-        "loan-to-equity is not meaningfully calculable and is shown as unavailable."
+    status_labels = {
+        "LOW_LEVERAGE": "Excellent",
+        "MODERATE_LEVERAGE": "Good",
+        "ELEVATED_LEVERAGE": "Needs attention",
+        "HIGH_LEVERAGE": "Warning",
+        "LIABILITIES_MATCH_ASSETS": "Warning",
+        "LIABILITIES_EXCEED_ASSETS": "Warning",
+        "INSUFFICIENT_DATA": "Not enough recorded data",
+    }
+    detailed = bool(re.search(
+        r"\b(?:breakdown|in detail|detailed|show all|all figures|how is it calculated|walk me through)\b",
+        customer_text or "", re.I,
+    ))
+    snapshots: list[str] = []
+    for position in positions[:2]:
+        if not isinstance(position, dict):
+            continue
+        currency = str(position.get("currency", "")).upper()
+        if len(currency) != 3 or not currency.isalpha():
+            continue
+        status = str(position.get("status") or "INSUFFICIENT_DATA")
+        loans = _format_minor_for_health(position.get("loan_liabilities_minor"), currency)
+        liabilities = _format_minor_for_health(position.get("total_recorded_liabilities_minor"), currency)
+        assets = _format_minor_for_health(position.get("recorded_deposit_assets_minor"), currency)
+        equity = _format_minor_for_health(position.get("recorded_equity_minor"), currency)
+        loan_equity = _format_ratio_bps(position.get("loan_to_equity_bps"))
+        debt_assets = _format_ratio_bps(position.get("debt_to_assets_bps"))
+        line = (
+            f"{currency}: {status_labels.get(status, 'recorded status unavailable')}; "
+            f"loans {loans}; loans / equity {loan_equity}; liabilities / deposits {debt_assets}."
+        )
+        if detailed:
+            line += f" Recorded liabilities {liabilities}, deposits {assets} and equity {equity}."
+        snapshots.append(line)
+    if not snapshots:
+        return "I couldn't validate a same-currency position, so I won't estimate your Financial Health ratios."
+
+    answer = " ".join(snapshots)
+    answer += (
+        " It covers recorded ORAIflow deposits and registered loan principal only—not external assets or income. "
+        "This snapshot cannot show a trend or repayment affordability."
     )
-    impact = (
-        "**What can improve or worsen the recorded picture**\n"
-        "- Paying down debt from genuine surplus funds generally reduces liabilities, but using cash also "
-        "reduces recorded assets. The ratios must be recalculated from both updated sides.\n"
-        "- A new loan increases liabilities. If the proceeds remain as recorded cash, assets also increase; "
-        "if the proceeds are spent or held outside connected accounts, the recorded ratios can move differently.\n"
-        "- Keeping a sensible accessible buffer matters. Do not drain emergency money solely to improve a badge.\n"
-        "- A borrowing decision should also consider the instalment, interest, fees and reliable income; "
-        "this badge does not measure repayment affordability."
+    if re.search(r"\b(credit score|credit scores|credit report|bureau)\b", customer_text or "", re.I):
+        answer += " A bureau score uses credit-history information; this indicator is not one."
+    else:
+        answer += " It is not a credit score."
+    return answer
+
+
+def render_personal_financial_health_response(data: dict[str, Any], customer_text: str) -> str:
+    """Compose a verified customer snapshot with the relevant authored explanation.
+
+    The authenticated read remains the sole source of personal figures. Knowledge
+    contributes definitions and general cause/effect guidance; it never supplies
+    or alters customer-specific values.
+    """
+    snapshot = render_financial_health_explanation(data, customer_text)
+    topic_ids = academy_topic_ids_for_personal_request(customer_text, limit=2)
+    education = academy_catalogue_explanation(
+        customer_text, topic_ids=topic_ids, require_customer_explanation=True,
     )
-    coverage = (
-        "**Coverage and limits**\n"
-        "This snapshot includes active ORAIflow deposit accounts and registered loan principal only. "
-        "It does not include external accounts, property, investments, pensions, unrecorded debts or income. "
-        "The badge is not a bureau credit score or a complete household balance sheet. "
-        "This is a single recorded snapshot, so it cannot establish whether your position is improving or worsening."
-    )
-    return "\n\n".join((education, snapshot, explanation, impact, coverage))
+    if not education:
+        return snapshot
+    return f"{snapshot}\n\n{education}"
 
 
 def _money_from_minor(value: Any, currency: str) -> str:
@@ -365,18 +570,15 @@ def _money_from_minor(value: Any, currency: str) -> str:
     return f"{currency} {amount:,.2f}"
 
 
-def render_loan_schedule_explanation(data: dict[str, Any]) -> str:
-    """Explain the authenticated illustrative loan snapshot with clear limits.
+def render_loan_schedule_explanation(data: dict[str, Any], customer_text: str = "") -> str:
+    """Render verified loan facts and a readable, non-tabular illustrative schedule.
 
-    This is deliberately deterministic. It uses only the validated MCP result,
-    distinguishes the stored annual interest rate from an APR calculation, and
-    never labels synthetic schedule dates as actual due/paid payment events.
+    The schedule is expressed as short lines rather than a Markdown table so
+    disclaimers and conversational follow-ups cannot be absorbed into table rows
+    by clients with different Markdown support.
     """
     if not isinstance(data, dict) or not data:
-        return (
-            "I couldn't find an illustrative loan record in your ORAIflow profile. "
-            "I can still explain principal, interest and APR generally, but I won't invent loan terms or dates."
-        )
+        return "I couldn't find an illustrative loan record. I can still explain principal, interest or APR generally, but I won't invent loan terms or dates."
     currency = str(data.get("currency") or "").upper()
     if not re.fullmatch(r"[A-Z]{3}", currency):
         return "I retrieved a loan record, but its currency could not be validated, so I won't display calculated amounts."
@@ -387,71 +589,50 @@ def render_loan_schedule_explanation(data: dict[str, Any]) -> str:
     monthly = _money_from_minor(data.get("monthly_payment_minor"), currency)
     total_interest = _money_from_minor(data.get("total_interest_minor"), currency)
     total_repayment = _money_from_minor(data.get("total_repayment_minor"), currency)
-    term = data.get("term_months") if isinstance(data.get("term_months"), int) else None
+    term = data.get("term_months") if isinstance(data.get("term_months"), int) and not isinstance(data.get("term_months"), bool) else None
     rate_bps = data.get("annual_interest_rate_bps")
     if isinstance(rate_bps, int) and not isinstance(rate_bps, bool):
         from decimal import Decimal
-
         annual_rate = f"{Decimal(rate_bps) / Decimal(100):.2f}%"
     else:
         annual_rate = "not provided"
 
-    installments = data.get("installments") if isinstance(data.get("installments"), list) else []
-    sample_rows = []
-    for item in installments[:4]:
-        if not isinstance(item, dict):
-            continue
-        number = item.get("installment_number")
-        date = str(item.get("due_date") or "date unavailable")
-        payment = _money_from_minor(item.get("payment_minor"), currency)
-        principal_part = _money_from_minor(item.get("principal_minor"), currency)
-        interest_part = _money_from_minor(item.get("interest_minor"), currency)
-        sample_rows.append(
-            f"| {number if isinstance(number, int) else '—'} | {date} | {payment} | {principal_part} | {interest_part} |"
-        )
-    schedule = ""
-    if sample_rows:
-        schedule = (
-            "\n\n**First illustrative instalments**\n\n"
-            "| # | Illustrative date | Payment | Principal repaid | Interest |\n"
-            "|---:|---|---:|---:|---:|\n" + "\n".join(sample_rows)
-        )
-
+    is_schedule_request = bool(re.search(
+        r"\b(schedule|instalments?|installments?|repayment table|payment breakdown|month by month|each payment)\b",
+        customer_text or "", re.I,
+    ))
     term_text = f"{term} months" if term else "term not provided"
-    first_due = str(data.get("first_due_date") or "not provided")
-    loan_summary = (
-        f"**{name} — illustrative terms**\n"
-        f"- Original principal: **{principal}**\n"
-        f"- Recorded outstanding principal: **{outstanding}**\n"
-        f"- Annual interest rate in the loan record: **{annual_rate}**\n"
-        f"- Term: **{term_text}**\n"
-        f"- Scheduled monthly instalment: **{monthly}**\n"
-        f"- Scheduled total interest: **{total_interest}**\n"
-        f"- Scheduled total repayment: **{total_repayment}**\n"
-        f"- First illustrative schedule date: **{first_due}**"
+    answer = (
+        f"{name}: {principal} original, {outstanding} outstanding over {term_text}. "
+        f"Scheduled instalment {monthly}; total interest {total_interest}; total repayment {total_repayment}."
     )
-    concepts = (
-        "**How each part works**\n"
-        "- **Principal** is the amount borrowed. Each principal portion reduces the outstanding amount owed.\n"
-        "- **Interest** is the borrowing cost charged for the period. In a typical amortising loan, the interest portion is calculated on the remaining principal, so it often falls as the balance is repaid.\n"
-        "- **APR (Annual Percentage Rate)** expresses the annualised total cost of credit, including interest and relevant mandatory fees/charges. It is useful when comparing offers."
+    answer += (
+        "\n\nPrincipal is the amount borrowed; the principal part of an instalment reduces what remains outstanding. "
+        "Interest is the cost of borrowing for that period. APR expresses the annualised total cost of credit, "
+        "including relevant mandatory fees. "
+        f"The recorded annual rate is {annual_rate}, not APR; no fee breakdown is recorded, so a verified APR is unavailable."
     )
-    rate_caveat = (
-        f"The returned record contains an annual interest rate of {annual_rate}, but does not provide a separate APR or a fee breakdown. "
-        "I therefore won't present that interest rate as the loan's APR."
-    )
-    tracking = (
-        "**Important:** this is a synthetic illustrative schedule. Payment tracking is not available, "
-        "so these dates do not establish that an instalment is currently due, has been paid or is overdue. "
-        "No repayment or payment action has been taken."
-    )
-    if data.get("demo_only") is not True or data.get("payment_tracking") != "NOT_TRACKED":
-        tracking = "The retrieved schedule is presented as provided by the loan record; check the Loans workspace for its stated tracking status."
-    return "\n\n".join(
-        (
-            loan_summary + schedule,
-            concepts,
-            rate_caveat,
-            tracking,
-        )
-    )
+
+    if is_schedule_request:
+        installments = data.get("installments") if isinstance(data.get("installments"), list) else []
+        rows: list[str] = []
+        for item in installments[:3]:
+            if not isinstance(item, dict):
+                continue
+            number = item.get("installment_number")
+            date = str(item.get("due_date") or "date unavailable")
+            payment = _money_from_minor(item.get("payment_minor"), currency)
+            principal_part = _money_from_minor(item.get("principal_minor"), currency)
+            interest_part = _money_from_minor(item.get("interest_minor"), currency)
+            rows.append(
+                f"{number if isinstance(number, int) else '—'}. {date}: {payment} total "
+                f"({principal_part} principal + {interest_part} interest)"
+            )
+        if rows:
+            answer += "\n\nFirst illustrative instalments:\n" + "\n".join(rows)
+
+    if data.get("demo_only") is True or data.get("payment_tracking") == "NOT_TRACKED":
+        answer += "\n\nThis schedule is illustrative; payment completion is not tracked."
+    elif data.get("payment_tracking") not in {"TRACKED", "PARTIAL"}:
+        answer += "\n\nPayment tracking status is not available."
+    return answer

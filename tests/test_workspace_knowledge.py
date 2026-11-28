@@ -10,25 +10,20 @@ def test_academy_about_question_is_answered_from_workspace_catalogue():
     assert answer
     assert "**Academy**" in answer
     assert "guided financial-literacy workspace" in answer
-    assert "credit reports and leverage" in answer
-    assert "Credit-score systems" in answer
+    assert "Build confidence understanding" in answer
+    assert "Education is general information" in answer
+    assert len(answer.split()) < 75
 
 
-def test_all_tabs_guide_is_assembled_from_registry_workspaces():
+def test_all_tabs_guide_is_compact_and_assembled_from_registry_workspaces():
     answer = workspace_help_for_request("Can you guide me through all the tabs?")
     assert answer == workspace_catalogue_overview_message()
-    for name in (
-        "Overview",
-        "Accounts",
-        "Payments",
-        "Loans",
-        "Cards",
-        "Contacts",
-        "Activity",
-        "Academy",
-        "Controls & audit",
-    ):
-        assert f"**{name}**" in answer
+    from services.agent_runtime.workspace_knowledge import workspace_catalogue
+
+    for name in workspace_catalogue():
+        assert name in answer
+    assert len(answer.split()) < 70
+    assert "Personal financial details come from verified records" in answer
 
 
 def test_workspace_explanation_does_not_capture_personal_account_data_question():
@@ -41,6 +36,7 @@ def test_workspace_explanation_is_not_a_navigation_action():
     assert answer and "**Cards**" in answer
     assert "A view of the customer’s demo card" in answer
     assert "Card controls" in answer
+    assert len(answer.split()) < 75
 
 
 def test_academy_purpose_grammar_variants_resolve_to_same_workspace_explanation():

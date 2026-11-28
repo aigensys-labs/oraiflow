@@ -3,10 +3,10 @@
 These checks intentionally do not import the optional LangGraph/AG-UI runtime,
 so adapter ownership regressions remain testable in lightweight environments.
 """
-
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,9 +60,82 @@ def test_demo_agui_graph_uses_the_canonical_transfer_workflow_owner():
     assert 'tool_name not in {"search_contacts", "list_customer_accounts"}' in source
 
     function_names = {
-        node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        node.name for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
     assert "build_demo_agui_graph" in function_names
+
+
+
+
+def test_snapshot_recovery_policy_has_one_shared_owner():
+    source = AGUI_PATH.read_text(encoding="utf-8")
+    lifecycle = (ROOT / "services" / "agent_runtime" / "frontend_action_lifecycle.py").read_text(encoding="utf-8")
+    streaming_source = (ROOT / "services" / "agent_runtime" / "streaming.py").read_text(encoding="utf-8")
+
+    assert "frontend_action_lifecycle" in source
+    assert "snapshot_recovery_tool_names as _snapshot_recovery_tool_names" in source
+    assert "snapshot_non_replayable_tool_call_names as _snapshot_non_replayable_tool_call_names" in source
+    assert "authorize_snapshot_frontend_action" in streaming_source
+    assert "execution.get(\"effect\") == \"ui_state_only\"" in lifecycle
+    assert "execution.get(\"idempotent\") is True" in lifecycle
+    assert "validate_capability_input(capability_id, arguments)" in lifecycle
+    assert "get_transfer_draft_request" in lifecycle
+    assert 'reservation.get("status") != "pending"' in lifecycle
+    assert 'str(reservation.get("turn_id", "")) != turn_id' in lifecycle
+    assert 'agui_transfer_draft_snapshot_owner_verified turn_id=%s' in streaming_source
+
+
+def test_frontend_snapshot_lifecycle_is_contract_driven_and_fail_closed():
+    from services.agent_runtime.frontend_action_lifecycle import (
+        authorize_snapshot_frontend_action,
+        snapshot_non_replayable_tool_call_names,
+        snapshot_recovery_tool_names,
+    )
+
+    recovery = snapshot_recovery_tool_names()
+    non_replayable = snapshot_non_replayable_tool_call_names()
+    assert {"navigate_workspace", "select_account", "clear_account_selection"} <= recovery
+    assert "prepare_transfer_draft" in recovery
+    assert {"navigate_workspace", "select_account", "clear_account_selection", "prepare_transfer_draft"} <= non_replayable
+
+    allowed, reason = authorize_snapshot_frontend_action(
+        "navigate_workspace", "nav-12345678",
+        {"workspace": "Contacts", "action_id": "nav-12345678"},
+        turn_id="turn-1",
+    )
+    assert (allowed, reason) == (True, "UI_STATE_CONTRACT_MATCHED")
+
+    assert authorize_snapshot_frontend_action(
+        "navigate_workspace", "nav-12345678",
+        {"workspace": "Contacts", "action_id": "nav-other123"}, turn_id="turn-1",
+    ) == (False, "NOT_IDEMPOTENT_UI_STATE_ACTION")
+    assert authorize_snapshot_frontend_action(
+        "prepare_transfer_draft", "act-unreserved",
+        {"action_id": "act-unreserved"}, turn_id="turn-1",
+    ) == (False, "NO_MATCHING_PENDING_RESERVATION")
+
+
+def test_workspace_and_account_frontend_contracts_are_idempotent_ui_state_only():
+    registry = json.loads((ROOT / "shared" / "contracts" / "registry.json").read_text(encoding="utf-8"))
+    capabilities = registry["capabilities"]
+    expected = {
+        "frontend.workspace.navigate": "navigate_workspace",
+        "frontend.account.select": "select_account",
+        "frontend.account.clear_selection": "clear_account_selection",
+    }
+    for capability_id, name in expected.items():
+        contract = capabilities[capability_id]
+        assert contract["kind"] == "frontend"
+        assert contract["name"] == name
+        assert contract["authorization"]["agent_invocable"] is True
+        assert contract["execution"]["model_invocable"] is True
+        assert contract["execution"]["effect"] == "ui_state_only"
+        assert contract["execution"]["idempotent"] is True
+
+    transfer = capabilities["frontend.transfer.prepare_draft"]
+    assert transfer["execution"]["effect"] == "draft_only"
+    assert transfer["execution"]["idempotent"] is False
 
 
 def test_no_parallel_legacy_contact_transfer_owner_remains_in_runtime_sources():
@@ -82,11 +155,22 @@ def test_no_parallel_legacy_contact_transfer_owner_remains_in_runtime_sources():
     assert hits == [], f"Legacy parallel transfer implementation remains: {hits}"
 
 
+def test_active_draft_admission_guard_only_blocks_a_new_explicit_transfer():
+    source = AGENT_PATH.read_text(encoding="utf-8")
+    start = source.index("def _start_explicit_transfer_workflow(")
+    end = source.find("\ndef ", start + 5)
+    body = source[start:end if end >= 0 else None]
+    explicit_request = body.index("workflow = build_explicit_transfer_workflow")
+    no_transfer_return = body.index("if not workflow:")
+    active_draft_guard = body.index("active_record = get_active_transfer_draft")
+    assert explicit_request < no_transfer_return < active_draft_guard
+
+
 def test_call_model_resumes_pending_transfer_before_navigation_and_semantic_interpretation():
     source = AGENT_PATH.read_text(encoding="utf-8")
     start = source.index("    async def call_model(state: ORAIState)")
     end = source.find("\n    async def ", start + 10)
-    body = source[start : end if end >= 0 else None]
+    body = source[start:end if end >= 0 else None]
 
     explicit_start = body.index("transfer_start = _start_explicit_transfer_workflow")
     transfer_resume = body.index("transfer_step = _handle_transfer_workflow")
@@ -102,16 +186,14 @@ def test_runtime_owned_transfer_calls_keep_progress_as_protocol_not_customer_pro
         "_prepare_transfer_draft_action",
     }
     functions = {
-        node.name: node
-        for node in tree.body
+        node.name: node for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in target_names
     }
     assert set(functions) == target_names
 
     for name, function in functions.items():
         calls = [
-            node
-            for node in ast.walk(function)
+            node for node in ast.walk(function)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
             and node.func.id == "AIMessage"
@@ -121,30 +203,19 @@ def test_runtime_owned_transfer_calls_keep_progress_as_protocol_not_customer_pro
             content = next((kw.value for kw in call.keywords if kw.arg == "content"), None)
             if isinstance(content, ast.Name):
                 assignments = [
-                    node
-                    for node in ast.walk(function)
+                    node for node in ast.walk(function)
                     if isinstance(node, ast.Assign)
-                    and any(
-                        isinstance(target, ast.Name) and target.id == content.id
-                        for target in node.targets
-                    )
+                    and any(isinstance(target, ast.Name) and target.id == content.id for target in node.targets)
                 ]
                 text_values = [
-                    node.value
-                    for assignment in assignments
-                    for node in ast.walk(assignment.value)
+                    node.value for assignment in assignments for node in ast.walk(assignment.value)
                     if isinstance(node, ast.Constant) and isinstance(node.value, str)
                 ]
             else:
-                text_values = (
-                    [
-                        node.value
-                        for node in ast.walk(content)
-                        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-                    ]
-                    if content is not None
-                    else []
-                )
+                text_values = [
+                    node.value for node in ast.walk(content)
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                ] if content is not None else []
             # Progress is already shown by the frontend's tool activity UI.
             # Keep these protocol tool-call messages text-empty so the customer
             # receives only the workflow's targeted clarification and terminal ack.
@@ -155,29 +226,41 @@ def test_transaction_analysis_is_preserved_as_a_pending_semantic_task():
     source = AGENT_PATH.read_text(encoding="utf-8")
     start = source.index("def _pending_semantic_tasks(")
     end = source.find("\ndef ", start + 5)
-    body = source[start : end if end >= 0 else None]
+    body = source[start:end if end >= 0 else None]
     assert '"TRANSACTION_ANALYSIS"' in body
     assert '"semantic_slots"' in body
     assert '"semantic_evidence"' in body
 
 
+def test_call_model_has_a_fail_closed_draft_requested_fallback_before_interpretation():
+    source = AGENT_PATH.read_text(encoding="utf-8")
+    start = source.index("    async def call_model(state: ORAIState)")
+    end = source.find("\n    async def ", start + 10)
+    body = source[start:end if end >= 0 else None]
+    barrier = body.index("transfer_draft_hard_barrier_fallback")
+    interpretation = body.index("assessment_prompt = build_assessment_prompt")
+    assert barrier < interpretation
+    assert "pending_transfer_before_resume" in body
+    assert "turn_id=turn_context.turn_id" in body[barrier - 1800:barrier + 800]
+
+
 def test_graph_route_stops_after_a_successful_frontend_action_acknowledgement():
     tree = _module(AGENT_PATH)
     route = next(
-        node
-        for node in ast.walk(tree)
+        node for node in ast.walk(tree)
         if isinstance(node, ast.FunctionDef) and node.name == "route"
     )
     calls = [
-        node
-        for node in ast.walk(route)
+        node for node in ast.walk(route)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
         and node.func.id == "has_successful_frontend_ack_after_latest_user"
     ]
     assert calls, "Graph re-entry must check the current turn's verified action receipt"
     assert any(
-        isinstance(node, ast.Return) and isinstance(node.value, ast.Name) and node.value.id == "END"
+        isinstance(node, ast.Return)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "END"
         for node in ast.walk(route)
     )
 
@@ -187,9 +270,7 @@ def test_demo_agui_graph_resumes_pending_navigation_before_generic_help_or_chat_
     assert "_pending_navigation_message," in source
     continuation = source.index("navigation_continuation = _pending_navigation_message(state)")
     help_fallback = source.index("workspace_help = workspace_help_for_request", continuation)
-    navigation_dispatch = source.index(
-        "navigation_step = _workspace_navigation_step", help_fallback
-    )
+    navigation_dispatch = source.index("navigation_step = _workspace_navigation_step", help_fallback)
     assert continuation < help_fallback < navigation_dispatch
 
 
@@ -199,10 +280,13 @@ def test_snapshot_recovery_preserves_registered_copilotkit_presentation_and_fron
     assert "ToolCallArgsEvent" in source
     assert "ToolCallEndEvent" in source
     assert "ToolCallResultEvent" in source
-    assert 'registry.get("presentations")' in source
-    assert 'contract.get("kind") == "mcp"' in source
-    assert 'contract.get("kind") in {"frontend", "mcp"}' in source
+    lifecycle_source = (ROOT / "services/agent_runtime/frontend_action_lifecycle.py").read_text(encoding="utf-8")
     assert "snapshot_tool_call_names=_snapshot_recovery_tool_names()" in source
+    assert "snapshot_non_replayable_tool_call_names=_snapshot_non_replayable_tool_call_names()" in source
+    assert 'registry.get("presentations")' in lifecycle_source
+    assert 'contract.get("kind") == "mcp"' in lifecycle_source
+    assert 'contract.get("kind") == "frontend"' in lifecycle_source
+    assert 'execution.get("effect") == "ui_state_only"' in lifecycle_source
 
 
 def test_demo_agui_stops_after_verified_frontend_action_acknowledgement():
@@ -218,10 +302,7 @@ def test_demo_agui_wraps_successful_browser_receipts_in_a_durable_action_ack():
     assert "_frontend_action_ack_message," in source
     assert '"capability_id": registered[0]' in source
     assert '"tool_call_id": str(message_value(last_message, "tool_call_id", ""))' in source
-    assert (
-        'if outcome == "SUCCESS" and status in {"draft_opened", "opened", "selected", "cleared"}'
-        in source
-    )
+    assert 'if outcome == "SUCCESS" and status in {"draft_opened", "opened", "selected", "cleared"}' in source
     assert 'return {"messages": [_frontend_action_ack_message(reply, receipt)]}' in source
 
 
@@ -233,18 +314,13 @@ def test_demo_agui_reads_serialized_messages_via_shared_message_accessors():
     assert 'message_value(latest, "content", "")' in source
 
 
+
 def test_demo_agui_reaches_browser_receipt_acknowledgement_before_final_replay_guard():
     source = AGUI_PATH.read_text(encoding="utf-8")
     respond_start = source.index("async def _respond(state: ORAIState):")
-    guard = source.index(
-        "if has_successful_frontend_ack_after_latest_user(messages):", respond_start
-    )
-    tool_result = source.index(
-        'if last_message is not None and message_type(last_message) == "tool":', respond_start
-    )
-    ack_return = source.index(
-        'return {"messages": [_frontend_action_ack_message(reply, receipt)]}', tool_result
-    )
+    guard = source.index("if has_successful_frontend_ack_after_latest_user(messages):", respond_start)
+    tool_result = source.index('if last_message is not None and message_type(last_message) == "tool":', respond_start)
+    ack_return = source.index('return {"messages": [_frontend_action_ack_message(reply, receipt)]}', tool_result)
     assert guard < tool_result < ack_return
     # The replay helper's unit contract deliberately excludes raw ToolMessages;
     # this block therefore runs on a new browser receipt and emits the final ack.
@@ -254,12 +330,13 @@ def test_explicit_transfer_replay_uses_stable_request_and_operation_ids():
     source = AGENT_PATH.read_text(encoding="utf-8")
     start = source.index("def _start_explicit_transfer_workflow(")
     end = source.find("\ndef ", start + 5)
-    body = source[start : end if end >= 0 else None]
-    assert "transfer_workflow_id(messages, thread_id)" in body
+    body = source[start:end if end >= 0 else None]
+    assert "transfer_workflow_id(messages, thread_id, turn_id=turn_id)" in body
+    assert "latest_transfer_workflow_record(" in body
+    assert "workflow_id=request_workflow_id" in body
     assert "transfer_draft_replay_status(" in body
     assert "transfer_operation_id(" in body
     assert "transfer_workflow_replay_suppressed" in body
-
 
 def test_transfer_frontend_action_registration_is_stable_across_lifecycle_updates():
     source = (ROOT / "apps" / "web" / "src" / "main.jsx").read_text(encoding="utf-8")

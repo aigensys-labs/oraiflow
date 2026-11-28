@@ -21,7 +21,7 @@ The policy does **not** define the actual capability schemas, arguments, custome
 | Intent IDs and semantic meaning | OCCF `intents` | References registered intent IDs via the compiled map |
 | Capability IDs, schemas, effects, permissions | OCCF `capabilities` | Describes the safe capability surface; never duplicates schemas |
 | Presentation and frontend action contracts | OCCF `presentations` / `capabilities` | Describes the runtime owner, not UI implementation |
-| Academy and workspace content | OCCF application catalogues | Identifies resource classes; content is retrieved from its owner |
+| Academy, Knowledge and workspace content | OCCF application catalogues | Identifies resource classes; content is retrieved from its owner |
 | Route order and enablement | `decision_routing.json` | Canonical owner |
 | Task-class dispatch strategy | `decision_routing.json` | Canonical owner for approved runtime handlers |
 | Workflow stages and transitions | Existing typed workflow modules | Policy points to the workflow owner; it does not repeat stages |
@@ -42,7 +42,7 @@ A new customer message can require a new semantic assessment. Internal workflow 
 
 ## Policy file
 
-The policy lives at `shared/contracts/decision_routing.json` and is validated by `shared/contracts/decision_routing.py` using strict Pydantic models (`extra="forbid"`). Its human-facing JSON Schema is published at `shared/contracts/decision_routing.schema.json`, generated from the same Pydantic model rather than maintained as a second contract.
+The current policy is `oraiflow.default`, revision `3`, in `shared/contracts/decision_routing.json`. It is validated by `shared/contracts/decision_routing.py` using strict Pydantic models (`extra="forbid"`). Its human-facing JSON Schema is published at `shared/contracts/decision_routing.schema.json`, generated from the same Pydantic model rather than maintained as a second contract. The file configures pre-assessment routes, task dispatch, interpreter constraints and contextual-resolution profiles; it does not duplicate OCCF capability schemas or authorize execution.
 
 ### `pre_assessment_routes`
 
@@ -62,7 +62,7 @@ The map defines one dispatch strategy for each task class:
 
 | Task class | Handler | Meaning |
 |---|---|---|
-| `resource` | `registered_resource` | Serve maintained Academy, workspace or assistant-catalogue knowledge without inventing an MCP capability |
+| `resource` | `registered_resource` | Serve maintained Academy, Knowledge, workspace or assistant-catalogue knowledge without inventing an MCP capability |
 | `mcp_read` | `occf_read` | Resolve the registered intent to an authenticated read-only OCCF/MCP capability |
 | `presentation` | `registered_presentation` | Execute registered presentation preflight reads and render validated results |
 | `workflow` | `registered_workflow` | Continue an existing typed deterministic workflow |
@@ -79,6 +79,20 @@ Each task-dispatch class declares which confidence dimensions may apply and what
 The interpreter policy documents the one-assessment-per-new-turn rule, maximum one format recovery, and the prohibition on choosing tools or authorizing actions. Confidence mode continues to come from the existing `ORAI_CONFIDENCE_GATE_MODE` configuration. Thresholds, when enforcement is enabled, must be explicitly calibrated for the relevant dimension/task class.
 
 Confidence is never financial authorization, customer consent, beneficiary verification, SCA or a replacement for Banking Kernel policy.
+
+
+## Contextual conversation resolution
+
+The same policy also configures the shared contextual resolution mechanism in `shared/conversation_resolution.py`. It follows a deterministic-first approach without making deterministic parsing the only route:
+
+1. A registered strategy may resolve a single, high-confidence context (for example a standalone confirmation of one active assistant offer).
+2. Compound, modified, competing, unrelated or unfamiliar replies abstain and proceed to the existing structured LLM interpretation call. The resolver does not create another model call.
+3. The interpreter returns a typed `conversation_resolution` decision referencing the exact active context.
+4. The runtime validates that reference and the action against the context profile before handing off to the existing domain/task owner.
+
+Profiles distinguish `assistant_offer`, `pending_task`, `navigation_destination`, `navigation_confirmation`, `contact_selection` and `active_topic`. Destination selection and confirmation are separate interaction stages under the same navigation domain: an exact registered workspace choice can resolve deterministically; an indirect description is presented with registered workspace choices to the existing structured interpreter. Any model-selected destination must match a supplied candidate ID and is revalidated against the live workspace registry before the normal navigation action is emitted. Each declares permitted context types, deterministic strategies/actions, LLM outcomes and an allow-list of `model_context_fields`. The field allowlist prevents runtime-only capability IDs, tool names, action IDs and executable arguments from leaking into model-visible context. The LLM decision is semantic only and never grants execution or financial authority.
+
+See [Contextual Conversation Resolution](CONVERSATION-RESOLUTION.md) for the full lifecycle, context types, source ownership and acceptance tests.
 
 ## Compiled Agent decision map
 

@@ -44,3 +44,29 @@ test('non-JSON detail strings remain visible without being interpreted as JSON',
   assert.equal(entries[0].label, 'details')
   assert.equal(entries[0].value, 'connector returned plain text')
 })
+
+test('minor-unit monetary values are formatted with their recorded currency', () => {
+  const entries = auditDetailEntries({ amount_minor: 5000, currency: 'EUR', fee_minor: 25 })
+  const amount = entries.find((entry) => entry.key === 'amount_minor')
+  const fee = entries.find((entry) => entry.key === 'fee_minor')
+  assert.equal(amount.label, 'amount')
+  assert.equal(amount.value, new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' }).format(50))
+  assert.equal(fee.value, new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' }).format(0.25))
+  assert.equal(amount.wrap, false)
+})
+
+test('nested minor-unit values inherit a parent currency without changing the source key', () => {
+  const entries = auditDetailEntries({
+    currency: 'EUR',
+    transfer: { amount_minor: -5000, total_minor: 5025 },
+  })
+  assert.equal(entries.find((entry) => entry.key === 'transfer.amount_minor').label, 'transfer.amount')
+  assert.equal(entries.find((entry) => entry.key === 'transfer.amount_minor').value,
+    new Intl.NumberFormat('en-IE', { style: 'currency', currency: 'EUR' }).format(-50))
+})
+
+test('minor-unit values without a valid currency remain explicitly identified as minor units', () => {
+  const entries = auditDetailEntries({ amount_minor: 5000, currency: 'EURO' })
+  assert.equal(entries[0].value, '5,000 minor units')
+  assert.equal(entries[0].label, 'amount')
+})

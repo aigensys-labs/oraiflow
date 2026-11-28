@@ -1260,59 +1260,102 @@ body:has(.app-shell[data-theme="silver"]) { background:#e5e9ee; }
   }
 }
 
-/* ORAIflow 0.6.4 — financial-literacy workspace and the canonical Academy catalogue. */
-.academy-layout { display:grid; grid-template-columns:minmax(0,1.08fr) minmax(320px,.92fr); gap:18px; align-items:stretch; }
-.academy-chat-section,.academy-topics-section { min-width:0; display:flex; flex-direction:column; }
+/* Shared Academy chat and assistant capability presentation. */
 .academy-section-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 13px; }
 .academy-section-heading>div { display:flex; align-items:center; gap:10px; min-width:0; }
 .academy-section-heading h2 { margin:0; font-size:15px; }
 .academy-section-heading p { margin:4px 0 0; color:var(--muted); font-size:11px; }
 .academy-heading-icon { display:grid; place-items:center; flex:0 0 38px; height:38px; border:1px solid var(--line); border-radius:11px; color:var(--accent,var(--cyan)); background:var(--surface,rgba(255,255,255,.035)); }
 .academy-personal-note { white-space:nowrap; font-size:9px; color:var(--muted); }
-.academy-topic-list {
-  display:grid; gap:10px;
-  height:min(650px,calc(100vh - 255px)); min-height:430px; max-height:650px;
-  min-width:0; box-sizing:border-box; overflow-y:auto; overscroll-behavior:contain;
-  padding:0 7px 0 0;
-  scrollbar-width:thin; scrollbar-color:#29435a transparent;
-}
-.academy-topic-card { min-width:0; padding:15px 16px; border:1px solid var(--line); border-radius:12px; background:var(--surface,rgba(255,255,255,.025)); }
-.academy-topic-top { display:flex; align-items:center; justify-content:space-between; color:var(--muted); font-size:9px; font-weight:750; letter-spacing:.5px; text-transform:uppercase; }
 .academy-topic-marker { display:grid; place-items:center; width:28px; height:28px; border-radius:8px; color:var(--accent,var(--cyan)); background:var(--surface-muted,rgba(99,190,205,.09)); }
-.academy-topic-card h3 { margin:9px 0 5px; font-size:13px; }
-.academy-topic-card p { margin:0; color:var(--muted); font-size:10px; line-height:1.55; }
-.academy-topic-card ul { display:grid; gap:4px; padding-left:17px; margin:10px 0 12px; color:var(--text-secondary,var(--muted)); font-size:9px; line-height:1.45; }
 .academy-topic-start { display:inline-flex; align-items:center; gap:6px; border:0; padding:0; background:transparent; color:var(--accent,var(--cyan)); font-size:10px; font-weight:750; cursor:pointer; }
 .academy-topic-start:hover { color:var(--text); }
 .academy-chat-section .copilot-assistant-card { min-height:0; min-width:0; height:100%; }
-.academy-chat-section > .copilot-page-card,
-.academy-topics-section > .academy-topic-list {
-  height:min(650px,calc(100vh - 255px)); min-height:430px; max-height:650px;
-}
-/* The two scroll regions share the same slim ORAI scrollbar treatment. */
-.academy-topic-list::-webkit-scrollbar,.chat-messages::-webkit-scrollbar { width:8px; }
-.academy-topic-list::-webkit-scrollbar-track,.chat-messages::-webkit-scrollbar-track { background:transparent; }
-.academy-topic-list::-webkit-scrollbar-thumb,.chat-messages::-webkit-scrollbar-thumb {
-  background:#29435a; border:2px solid transparent; border-radius:999px; background-clip:padding-box;
-}
-.academy-topic-list::-webkit-scrollbar-thumb:hover,.chat-messages::-webkit-scrollbar-thumb:hover { background:#3a5b76; border:2px solid transparent; background-clip:padding-box; }
-@media(max-width:1200px) and (min-width:981px) {
-  .academy-chat-section > .copilot-page-card,
-  .academy-topics-section > .academy-topic-list { height:min(650px,calc(100vh - 230px)); }
-}
-@media(max-width:980px) {
-  .academy-layout { grid-template-columns:1fr; }
-  .academy-topic-list { grid-template-columns:repeat(2,minmax(0,1fr)); height:auto; min-height:0; max-height:none; overflow:visible; }
-  .academy-chat-section > .copilot-page-card { height:min(650px,calc(100vh - 230px)); }
-}
-@media(max-width:760px) {
-  .academy-chat-section > .copilot-page-card { height:520px; min-height:520px; max-height:520px; }
-}
+.chat-messages::-webkit-scrollbar { width:8px; }
+.chat-messages::-webkit-scrollbar-track { background:transparent; }
+.chat-messages::-webkit-scrollbar-thumb { background:#29435a; border:2px solid transparent; border-radius:999px; background-clip:padding-box; }
+.chat-messages::-webkit-scrollbar-thumb:hover { background:#3a5b76; border:2px solid transparent; background-clip:padding-box; }
 @media(max-width:620px) {
-  .academy-topic-list { grid-template-columns:1fr; }
   .academy-section-heading { align-items:flex-start; flex-direction:column; }
   .academy-personal-note { white-space:normal; }
   .academy-chat-section .copilot-assistant-card { min-height:520px; }
+}
+
+/* Compact, conversation-first Academy and browse-first Knowledge library. */
+.academy-conversation-layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(270px,.65fr); gap:18px; align-items:start; }
+.academy-conversation-layout .academy-chat-section,
+.academy-conversation-layout .academy-quick-topics { min-width:0; display:flex; flex-direction:column; }
+.academy-conversation-layout .academy-chat-section > .copilot-page-card { height:min(650px,calc(100vh - 260px)); min-height:440px; max-height:650px; }
+.academy-topic-compact-list { display:grid; gap:7px; }
+.academy-topic-compact { width:100%; min-width:0; display:flex; align-items:center; justify-content:space-between; gap:10px; text-align:left; padding:11px 12px; border:1px solid var(--line); border-radius:11px; background:var(--surface,rgba(255,255,255,.025)); color:var(--text); cursor:pointer; }
+.academy-topic-compact:hover { border-color:var(--accent,var(--cyan)); background:var(--surface-muted,rgba(99,190,205,.07)); }
+.academy-topic-compact span { min-width:0; display:grid; gap:3px; }
+.academy-topic-compact strong { font-size:12px; font-weight:700; }
+.academy-topic-compact small { color:var(--muted); font-size:10px; line-height:1.4; }
+.academy-topic-compact > svg { flex:0 0 auto; color:var(--accent,var(--cyan)); }
+.academy-knowledge-note { display:flex; align-items:flex-start; gap:8px; margin-top:12px; padding:11px 12px; border-radius:10px; color:var(--muted); background:var(--surface-muted,rgba(99,190,205,.06)); font-size:10px; line-height:1.5; }
+.academy-knowledge-note svg { flex:0 0 auto; color:var(--accent,var(--cyan)); margin-top:1px; }
+.academy-knowledge-note strong { color:var(--text); }
+
+.knowledge-shell { display:grid; gap:16px; min-width:0; }
+.knowledge-toolbar { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.knowledge-search { display:flex; align-items:center; gap:9px; width:min(100%,560px); min-height:42px; padding:0 12px; border:1px solid var(--line); border-radius:11px; background:var(--surface,rgba(255,255,255,.025)); color:var(--muted); }
+.knowledge-search input { width:100%; min-width:0; border:0; outline:0; background:transparent; color:var(--text); font:inherit; font-size:12px; }
+.knowledge-search input::placeholder { color:var(--muted); }
+.knowledge-count { color:var(--muted); font-size:10px; white-space:nowrap; }
+.knowledge-category-tabs { display:flex; flex-wrap:wrap; gap:7px; }
+.knowledge-category-tabs button { border:1px solid var(--line); border-radius:999px; padding:7px 11px; background:transparent; color:var(--muted); font-size:10px; font-weight:650; cursor:pointer; }
+.knowledge-category-tabs button.active,.knowledge-category-tabs button:hover { color:var(--text); border-color:var(--accent,var(--cyan)); background:var(--surface-muted,rgba(99,190,205,.08)); }
+.knowledge-category-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.knowledge-category-card,.knowledge-card { min-width:0; display:flex; flex-direction:column; align-items:flex-start; text-align:left; gap:8px; padding:15px; border:1px solid var(--line); border-radius:13px; background:var(--surface,rgba(255,255,255,.025)); color:var(--text); cursor:pointer; transition:border-color .15s ease,transform .15s ease; }
+.knowledge-category-card:hover,.knowledge-card:hover { border-color:var(--accent,var(--cyan)); transform:translateY(-1px); }
+.knowledge-category-card > span,.knowledge-card > span,.knowledge-article-kicker { color:var(--accent,var(--cyan)); font-size:9px; font-weight:750; letter-spacing:.45px; text-transform:uppercase; }
+.knowledge-category-card strong,.knowledge-card strong { font-size:13px; line-height:1.35; }
+.knowledge-category-card small { color:var(--muted); font-size:10px; line-height:1.5; }
+.knowledge-category-card em,.knowledge-card em { display:flex; align-items:center; gap:5px; margin-top:auto; color:var(--accent,var(--cyan)); font-size:10px; font-style:normal; font-weight:700; }
+.knowledge-article-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.knowledge-card p { margin:0; color:var(--muted); font-size:10px; line-height:1.55; }
+.knowledge-article { width:min(100%,920px); margin:0 auto; padding:clamp(16px,3vw,30px); border:1px solid var(--line); border-radius:15px; background:var(--surface,rgba(255,255,255,.025)); }
+.knowledge-back { display:inline-flex; align-items:center; gap:4px; padding:0; margin-bottom:18px; border:0; background:transparent; color:var(--accent,var(--cyan)); font-size:11px; font-weight:700; cursor:pointer; }
+.knowledge-article h2 { margin:7px 0 8px; color:var(--text); font-size:clamp(21px,3vw,29px); line-height:1.2; }
+.knowledge-article-summary { max-width:760px; margin:0 0 22px; color:var(--muted); font-size:13px; line-height:1.65; }
+.knowledge-article-content { display:grid; gap:18px; }
+.knowledge-article-content section { display:grid; gap:8px; }
+.knowledge-article-content h3,.knowledge-related h3 { margin:0; color:var(--text); font-size:15px; }
+.knowledge-article-content p,.knowledge-article-content li { color:var(--text-secondary,var(--muted)); font-size:12px; line-height:1.7; }
+.knowledge-article-content p { margin:0; }
+.knowledge-article-content ul { display:grid; gap:5px; margin:2px 0 0; padding-left:19px; }
+.knowledge-example { display:grid; gap:5px; padding:12px 14px; border-left:3px solid var(--accent,var(--cyan)); border-radius:0 9px 9px 0; background:var(--surface-muted,rgba(99,190,205,.06)); }
+.knowledge-example strong { font-size:10px; color:var(--accent,var(--cyan)); text-transform:uppercase; letter-spacing:.4px; }
+.knowledge-example p { font-size:11px; }
+.knowledge-article-actions { display:flex; flex-wrap:wrap; margin-top:22px; }
+.knowledge-related { display:grid; gap:10px; margin-top:25px; padding-top:18px; border-top:1px solid var(--line); }
+.knowledge-related-list { display:grid; gap:7px; }
+.knowledge-related-list button { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:transparent; color:var(--text); text-align:left; cursor:pointer; }
+.knowledge-related-list button:hover { border-color:var(--accent,var(--cyan)); }
+.knowledge-related-list button span { display:grid; gap:3px; min-width:0; }
+.knowledge-related-list strong { font-size:11px; }
+.knowledge-related-list small { color:var(--muted); font-size:10px; line-height:1.4; }
+.knowledge-related-list svg { flex:0 0 auto; color:var(--accent,var(--cyan)); }
+.knowledge-disclosure { max-width:920px; color:var(--muted); font-size:10px; line-height:1.55; }
+.knowledge-empty { display:grid; justify-items:center; gap:7px; padding:30px 12px; color:var(--muted); text-align:center; }
+.knowledge-empty strong { color:var(--text); font-size:12px; }
+.knowledge-empty p { margin:0; font-size:10px; }
+.message-knowledge-link { display:inline-flex; align-items:center; gap:6px; margin-top:7px; padding:6px 9px; border:1px solid var(--line); border-radius:8px; color:var(--accent,var(--cyan)); font-size:11px; font-weight:700; text-decoration:none; }
+.message-knowledge-link:hover { border-color:var(--accent,var(--cyan)); background:var(--surface-muted,rgba(99,190,205,.06)); }
+@media(max-width:1050px) {
+  .academy-conversation-layout { grid-template-columns:1fr; }
+  .academy-topic-compact-list { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .knowledge-category-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:720px) {
+  .academy-conversation-layout .academy-chat-section > .copilot-page-card { height:520px; min-height:520px; max-height:520px; }
+  .academy-topic-compact-list { grid-template-columns:1fr; }
+  .knowledge-toolbar { align-items:flex-start; flex-direction:column; }
+  .knowledge-search { width:100%; }
+  .knowledge-article-grid { grid-template-columns:1fr; }
+  .knowledge-category-grid { grid-template-columns:1fr; }
+  .knowledge-article { padding:15px; }
 }
 
 /* Loan liabilities live in the dedicated Loans workspace, not the deposit-account list. */

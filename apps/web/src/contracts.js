@@ -7,6 +7,7 @@ export const WORKSPACE_CATALOGUE = Object.freeze(CONTRACT_REGISTRY.application_p
 export const ACADEMY_TOPICS = Object.freeze(CONTRACT_REGISTRY.application_policy?.academy_topics || [])
 export const WORKSPACE_CATALOGUE_VERSION = CONTRACT_REGISTRY.application_policy?.workspace_catalogue_version || '1.0.0'
 export const ACADEMY_CATALOGUE_VERSION = CONTRACT_REGISTRY.application_policy?.academy_catalogue_version || '1.0.0'
+export const KNOWLEDGE_CATALOGUE_VERSION = CONTRACT_REGISTRY.application_policy?.knowledge_catalogue_version || '1.0.0'
 export const ASSISTANT_CAPABILITIES = Object.freeze(CONTRACT_REGISTRY.application_policy?.assistant_capabilities || [])
 export const ASSISTANT_CAPABILITY_CATALOGUE_VERSION = CONTRACT_REGISTRY.application_policy?.assistant_capability_catalogue_version || '1.0.0'
 export const AGENT_TURN_CONTRACT_VERSION = CONTRACT_REGISTRY.application_policy?.agent_turn_contract_version || '1.1.0'
