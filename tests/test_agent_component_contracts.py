@@ -1098,6 +1098,10 @@ def test_production_transfer_continues_carter_then_everyday_and_opens_once():
     state["messages"].extend([open_draft, draft_tool_message])
     opened = _handle_transfer_workflow(state, context)
     assert "editable transfer draft is open" in opened.content.lower()
+    replayed_open = _handle_transfer_workflow(state, context)
+    assert replayed_open is not None
+    assert not replayed_open.tool_calls
+    assert "already open" in replayed_open.content.casefold()
     from shared.pending_task import pending_task_from_message
 
     completed_task = pending_task_from_message(opened)

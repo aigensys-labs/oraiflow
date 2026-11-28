@@ -3017,6 +3017,36 @@ def _handle_transfer_workflow(
     thread_id, replay_turn_id = _transfer_replay_scope(state, turn_id)
     stored_request = get_transfer_draft_request(thread_id, replay_turn_id)
     if stored_request is not None:
+        previous_status = str(stored_request.get("status", "pending")).casefold()
+        stored_request = _reconcile_transfer_replay_record(
+            stored_request,
+            context,
+            list(messages),
+        )
+        current_status = str(stored_request.get("status", "pending")).casefold()
+        if previous_status == "pending" and current_status == "open":
+            # The first correlated receipt completes the pending action. Do
+            # not route it through the generic replay response, which is for
+            # later duplicates and correctly says the draft is already open.
+            workflow = dict(stored_request.get("workflow") or {})
+            action_id = str(stored_request.get("action_id") or workflow.get("action_id") or "")
+            content = (
+                "Your editable transfer draft is open. You can review or close it; "
+                "nothing has been previewed, approved or submitted."
+            )
+            receipt = {
+                "capability_id": "frontend.transfer.prepare_draft",
+                "workflow_id": str(workflow.get("workflow_id", "")),
+                "action_id": action_id,
+                "status": "draft_opened",
+            }
+            return _workflow_message(
+                content,
+                workflow,
+                additional_kwargs={"oraiflow_frontend_action_receipt": receipt},
+                action_ack=True,
+                action_id=action_id,
+            )
         logger.warning(
             "transfer_draft_replay_guard_hit trace_id=%s turn_id=%s workflow_id=%s status=%s",
             current_trace_id(),
