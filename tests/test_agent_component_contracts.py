@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from services.agent_runtime.agent import (
@@ -25,6 +26,16 @@ from shared.transfer_workflow import (
     workflow_from_message,
     latest_pending_workflow,
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_transfer_replay_store():
+    """Keep the process-local transfer ledger isolated between component tests."""
+    from services.agent_runtime.transfer_replay_store import clear_transfer_replay_store
+
+    clear_transfer_replay_store()
+    yield
+    clear_transfer_replay_store()
 
 
 def _trusted_tool_message(name, data, tool_call_id="mcp-call-1"):
@@ -1445,16 +1456,18 @@ def test_short_answer_and_explicit_followup_marker_preserve_pending_task_context
 
 def test_draft_requested_uses_exact_browser_open_state_as_terminal_receipt_without_model_replay():
     from services.agent_runtime.agent import _handle_transfer_workflow
-    from shared.transfer_workflow import transfer_operation_id, with_workflow
+    from shared.transfer_workflow import transfer_operation_id, transfer_workflow_id, with_workflow
 
     request = HumanMessage(
         content="send 50 EUR to Lucas from everyday",
         id="agui-transfer-lucas-open-context-001",
     )
+    thread_id = "thread-lucas-open-context"
+    workflow_id = transfer_workflow_id([request], thread_id, turn_id=request.id)
     workflow = build_explicit_transfer_workflow(
         request.content,
         _agent_test_context(),
-        workflow_id="trf-lucas-open-context",
+        workflow_id=workflow_id,
     )
     assert workflow is not None
     workflow.update(
@@ -1480,7 +1493,11 @@ def test_draft_requested_uses_exact_browser_open_state_as_terminal_receipt_witho
         ],
     )
     with_workflow(action, workflow)
-    state = {"messages": [request, action], "copilotkit": {}}
+    state = {
+        "messages": [request, action],
+        "thread_id": thread_id,
+        "copilotkit": {},
+    }
     context = {
         **_agent_test_context(),
         "transfer_draft_state": {
@@ -1490,7 +1507,7 @@ def test_draft_requested_uses_exact_browser_open_state_as_terminal_receipt_witho
         },
     }
 
-    acknowledgement = _handle_transfer_workflow(state, context)
+    acknowledgement = _handle_transfer_workflow(state, context, turn_id=request.id)
     assert acknowledgement is not None
     assert acknowledgement.name == "oraiflow_action_ack"
     assert "already open" in acknowledgement.content.casefold()
@@ -1675,7 +1692,7 @@ def test_draft_requested_is_a_hard_barrier_across_replayed_agui_runs_until_corre
     assert acknowledged is not None
     assert acknowledged.name == "oraiflow_action_ack"
     assert not acknowledged.tool_calls
-    assert "editable transfer draft is open" in acknowledged.content.casefold()
+    assert "editable transfer draft is already open" in acknowledged.content.casefold()
 
 
 def test_transfer_replay_ledger_holds_same_turn_when_agui_drops_workflow_metadata():

@@ -602,7 +602,7 @@ def render_financial_health_explanation(data: dict[str, Any], customer_text: str
     if not snapshots:
         return "I couldn't validate a same-currency position, so I won't estimate your Financial Health ratios."
 
-    answer = " ".join(snapshots)
+    answer = f"Your recorded ORAIflow Financial Health badge: {' '.join(snapshots)}"
     answer += (
         " It covers recorded ORAIflow deposits and registered loan principal only—not external assets or income. "
         "This snapshot cannot show a trend or repayment affordability."
