@@ -29,13 +29,43 @@ def test_loan_schedule_explanation_uses_verified_schedule_and_distinguishes_rate
         "demo_only": True,
         "payment_tracking": "NOT_TRACKED",
         "installments": [
-            {"installment_number": 1, "due_date": "2026-12-23", "payment_minor": 22373, "principal_minor": 19500, "interest_minor": 2873, "status": "ILLUSTRATIVE"},
-            {"installment_number": 2, "due_date": "2027-01-23", "payment_minor": 22373, "principal_minor": 19612, "interest_minor": 2761, "status": "ILLUSTRATIVE"},
-            {"installment_number": 3, "due_date": "2027-02-23", "payment_minor": 22373, "principal_minor": 19725, "interest_minor": 2648, "status": "ILLUSTRATIVE"},
-            {"installment_number": 4, "due_date": "2027-03-23", "payment_minor": 22373, "principal_minor": 19839, "interest_minor": 2534, "status": "ILLUSTRATIVE"},
+            {
+                "installment_number": 1,
+                "due_date": "2026-12-23",
+                "payment_minor": 22373,
+                "principal_minor": 19500,
+                "interest_minor": 2873,
+                "status": "ILLUSTRATIVE",
+            },
+            {
+                "installment_number": 2,
+                "due_date": "2027-01-23",
+                "payment_minor": 22373,
+                "principal_minor": 19612,
+                "interest_minor": 2761,
+                "status": "ILLUSTRATIVE",
+            },
+            {
+                "installment_number": 3,
+                "due_date": "2027-02-23",
+                "payment_minor": 22373,
+                "principal_minor": 19725,
+                "interest_minor": 2648,
+                "status": "ILLUSTRATIVE",
+            },
+            {
+                "installment_number": 4,
+                "due_date": "2027-03-23",
+                "payment_minor": 22373,
+                "principal_minor": 19839,
+                "interest_minor": 2534,
+                "status": "ILLUSTRATIVE",
+            },
         ],
     }
-    answer = render_loan_schedule_explanation(result, "Show my repayment schedule and explain each instalment")
+    answer = render_loan_schedule_explanation(
+        result, "Show my repayment schedule and explain each instalment"
+    )
     assert "EUR 5,000.00 original" in answer
     assert "EUR 5,000.00 outstanding" in answer
     assert "First illustrative instalments" in answer
@@ -54,12 +84,26 @@ def test_loan_schedule_explanation_uses_verified_schedule_and_distinguishes_rate
 
 def test_loan_overview_stays_compact_unless_customer_explicitly_requests_schedule():
     data = {
-        "product_name": "Illustrative loan", "currency": "EUR", "principal_minor": 500000,
-        "outstanding_principal_minor": 420000, "monthly_payment_minor": 22373,
-        "annual_interest_rate_bps": 690, "term_months": 24, "total_interest_minor": 36952,
-        "total_repayment_minor": 536952, "demo_only": True, "payment_tracking": "NOT_TRACKED",
-        "installments": [{"installment_number": 1, "due_date": "2026-12-23", "payment_minor": 22373,
-                           "principal_minor": 19500, "interest_minor": 2873}],
+        "product_name": "Illustrative loan",
+        "currency": "EUR",
+        "principal_minor": 500000,
+        "outstanding_principal_minor": 420000,
+        "monthly_payment_minor": 22373,
+        "annual_interest_rate_bps": 690,
+        "term_months": 24,
+        "total_interest_minor": 36952,
+        "total_repayment_minor": 536952,
+        "demo_only": True,
+        "payment_tracking": "NOT_TRACKED",
+        "installments": [
+            {
+                "installment_number": 1,
+                "due_date": "2026-12-23",
+                "payment_minor": 22373,
+                "principal_minor": 19500,
+                "interest_minor": 2873,
+            }
+        ],
     }
     answer = render_loan_schedule_explanation(data, "What are my loan terms?")
     assert len(answer.split()) < 110
@@ -144,7 +188,8 @@ def test_general_cash_flow_education_still_uses_catalogue_direct_guidance():
 def test_academy_accepts_yes_please_as_confirmation_of_the_immediately_preceding_offer():
     from types import SimpleNamespace
     from services.agent_runtime.academy import (
-        academy_follow_up_from_transcript, academy_is_affirmative_confirmation,
+        academy_follow_up_from_transcript,
+        academy_is_affirmative_confirmation,
     )
 
     offered = SimpleNamespace(
@@ -174,12 +219,19 @@ def test_academy_pending_follow_up_always_has_a_stable_required_task_id():
     from services.agent_runtime.academy import academy_pending_task_context
     from shared.pending_task import PendingTaskContext
 
-    follow_up = {"article_id": "borrowing", "question": "How can I stress-test a monthly repayment?"}
+    follow_up = {
+        "article_id": "borrowing",
+        "question": "How can I stress-test a monthly repayment?",
+    }
     first = academy_pending_task_context(
-        follow_up, stage="AWAITING_FOLLOW_UP_CONFIRMATION", source_message_id="academy-message-1",
+        follow_up,
+        stage="AWAITING_FOLLOW_UP_CONFIRMATION",
+        source_message_id="academy-message-1",
     )
     retry = academy_pending_task_context(
-        follow_up, stage="AWAITING_FOLLOW_UP_CONFIRMATION", source_message_id="academy-message-1",
+        follow_up,
+        stage="AWAITING_FOLLOW_UP_CONFIRMATION",
+        source_message_id="academy-message-1",
     )
 
     assert isinstance(first, PendingTaskContext)

@@ -41,14 +41,18 @@ def test_retrieval_finds_relevant_authored_sections_and_returns_stable_internal_
     assert apr[0]["article_id"] == "principal-interest-and-apr"
     assert apr[0]["url"] == "/?workspace=Knowledge&article=principal-interest-and-apr"
 
-    cash_flow = retrieve_knowledge("How do I plan bill timing and irregular income in my cash flow?")
+    cash_flow = retrieve_knowledge(
+        "How do I plan bill timing and irregular income in my cash flow?"
+    )
     assert cash_flow
     assert cash_flow[0]["article_id"] == "budgeting-and-cash-flow"
 
 
 def test_retrieval_is_bounded_and_does_not_inject_knowledge_for_unrelated_financial_commands():
     assert retrieve_knowledge("send 50 EUR to Lucas from everyday") == []
-    context = knowledge_context_for_query("Explain APR and total borrowing costs", limit=2, max_chars=500)
+    context = knowledge_context_for_query(
+        "Explain APR and total borrowing costs", limit=2, max_chars=500
+    )
     assert 0 < len(context) <= 2
     assert sum(len(item["content"]) for item in context) <= 500
 
@@ -61,7 +65,10 @@ def test_generated_browser_catalogue_matches_the_authored_source():
 
 
 def test_every_curated_follow_up_question_resolves_to_its_owning_academy_topic():
-    from services.agent_runtime.academy import academy_topic_matches, academy_direct_guidance_for_request
+    from services.agent_runtime.academy import (
+        academy_topic_matches,
+        academy_direct_guidance_for_request,
+    )
 
     articles = load_knowledge_catalogue()["articles"]
     assert all(article.get("topic_id") for article in articles)
@@ -74,7 +81,9 @@ def test_every_curated_follow_up_question_resolves_to_its_owning_academy_topic()
             if "my " in question.casefold() or "our " in question.casefold():
                 from services.agent_runtime.academy import academy_personal_snapshot_intent
 
-                assert answer is None  # Personal-data follow-ups must use the authenticated read path.
+                assert (
+                    answer is None
+                )  # Personal-data follow-ups must use the authenticated read path.
                 assert academy_personal_snapshot_intent(question), question
             else:
                 assert answer, question
@@ -105,7 +114,8 @@ def test_every_academy_article_summary_stays_concise_when_rendered_for_chat():
 
     for article in load_knowledge_catalogue()["articles"]:
         answer = academy_catalogue_explanation(
-            article["chat_summary"], topic_ids=[article["topic_id"]],
+            article["chat_summary"],
+            topic_ids=[article["topic_id"]],
         )
         assert answer, article["article_id"]
         assert len(answer.split()) <= 105, article["article_id"]
@@ -144,16 +154,24 @@ def test_accepted_education_follow_up_returns_the_matching_authored_knowledge_se
 
 
 def test_academy_chat_offer_is_contextual_not_a_standalone_curated_question():
-    from services.agent_runtime.academy import academy_catalogue_explanation, academy_follow_up_for_request
+    from services.agent_runtime.academy import (
+        academy_catalogue_explanation,
+        academy_follow_up_for_request,
+    )
 
     question = "Explain borrowing and leverage in plain language. How does taking another loan affect my recorded Financial Health badge?"
     from services.agent_runtime.academy import academy_topic_ids_for_personal_request
+
     topic_ids = academy_topic_ids_for_personal_request(question)
     answer = academy_catalogue_explanation(
-        question, topic_ids=topic_ids, require_customer_explanation=True,
+        question,
+        topic_ids=topic_ids,
+        require_customer_explanation=True,
     )
     follow_up = academy_follow_up_for_request(
-        question, topic_ids=topic_ids, require_customer_explanation=True,
+        question,
+        topic_ids=topic_ids,
+        require_customer_explanation=True,
     )
     assert follow_up is not None
     assert "Would you like me to walk you through a simple stress test?" in answer
@@ -174,7 +192,9 @@ def test_education_follow_up_offer_can_be_recovered_from_visible_assistant_text(
     )
     topic_ids = academy_topic_ids_for_personal_request(question)
     answer = academy_catalogue_explanation(
-        question, topic_ids=topic_ids, require_customer_explanation=True,
+        question,
+        topic_ids=topic_ids,
+        require_customer_explanation=True,
     )
     recovered = academy_follow_up_from_offer_text(answer)
     assert recovered is not None
@@ -196,7 +216,9 @@ def test_education_follow_up_requires_the_immediately_preceding_assistant_offer(
     )
     topic_ids = academy_topic_ids_for_personal_request(question)
     offer = academy_catalogue_explanation(
-        question, topic_ids=topic_ids, require_customer_explanation=True,
+        question,
+        topic_ids=topic_ids,
+        require_customer_explanation=True,
     )
     immediate = [
         {"role": "user", "content": question},
@@ -211,7 +233,10 @@ def test_education_follow_up_requires_the_immediately_preceding_assistant_offer(
         {"role": "user", "content": question},
         {"role": "assistant", "content": offer},
         {"role": "user", "content": "What is the APR on my loan?"},
-        {"role": "assistant", "content": "The recorded annual rate is 6.90%; a verified APR is unavailable."},
+        {
+            "role": "assistant",
+            "content": "The recorded annual rate is 6.90%; a verified APR is unavailable.",
+        },
         {"role": "user", "content": "yes"},
     ]
     assert academy_follow_up_from_transcript(stale) is None

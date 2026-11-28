@@ -1,4 +1,5 @@
 """OCCF-governed execution adapters for registered read-only capabilities."""
+
 from __future__ import annotations
 
 import asyncio
@@ -63,30 +64,35 @@ async def execute_read_capability(
     # path sends only the registered capability's input fields to OCCF/MCP.
     raw_arguments = arguments if isinstance(arguments, dict) else {}
     stripped_fields = [
-        str(key) for key in raw_arguments
+        str(key)
+        for key in raw_arguments
         if key == "interpretation_assessment" or str(key).startswith("orai_")
     ]
     payload = strip_assessment_tool_arguments(raw_arguments)
     if stripped_fields:
         logger.debug(
             "capability_internal_metadata_stripped trace_id=%s capability=%s fields=%s",
-            trace_id_provider(), capability_id, ",".join(sorted(stripped_fields)),
+            trace_id_provider(),
+            capability_id,
+            ",".join(sorted(stripped_fields)),
         )
     trace_id = trace_id_provider()
     try:
         validate_capability_input(capability_id, payload)
     except ContractViolation:
-        expected_fields = set(
-            (contract.get("input_schema") or {}).get("properties", {}).keys()
-        )
+        expected_fields = set((contract.get("input_schema") or {}).get("properties", {}).keys())
         unexpected_fields = sorted(set(payload) - expected_fields)
         logger.warning(
             "capability_input_rejected trace_id=%s capability=%s "
             "reason=SCHEMA_VALIDATION supplied_fields=%s unexpected_fields=%s",
-            trace_id, capability_id, ",".join(sorted(payload)), ",".join(unexpected_fields),
+            trace_id,
+            capability_id,
+            ",".join(sorted(payload)),
+            ",".join(unexpected_fields),
         )
         envelope = create_result_envelope(
-            capability_id, "INVALID_INPUT",
+            capability_id,
+            "INVALID_INPUT",
             error={"code": "INVALID_INPUT", "retryable": False},
             trace_id=trace_id,
         )
@@ -96,8 +102,7 @@ async def execute_read_capability(
     retry = execution.get("retry", {})
     max_attempts = max(1, int(retry.get("max_attempts", 1)))
     retry_enabled = (
-        retry.get("strategy") == "bounded_exponential"
-        and execution.get("idempotent") is True
+        retry.get("strategy") == "bounded_exponential" and execution.get("idempotent") is True
     )
     if not retry_enabled:
         max_attempts = 1
@@ -109,9 +114,7 @@ async def execute_read_capability(
 
     for attempt in range(1, max_attempts + 1):
         try:
-            raw = await asyncio.wait_for(
-                connector(tool_name, payload), timeout=timeout_seconds
-            )
+            raw = await asyncio.wait_for(connector(tool_name, payload), timeout=timeout_seconds)
         except MCPToolExecutionError:
             # MCP was reachable and the requested tool ran far enough to
             # return an application-level error. This is not transport
@@ -119,10 +122,12 @@ async def execute_read_capability(
             last_error_type = "MCP_TOOL_EXECUTION_FAILED"
             logger.warning(
                 "mcp_tool_execution_failed trace_id=%s capability=%s",
-                trace_id, capability_id,
+                trace_id,
+                capability_id,
             )
             envelope = create_result_envelope(
-                capability_id, "REJECTED",
+                capability_id,
+                "REJECTED",
                 error={"code": last_error_type, "retryable": False},
                 trace_id=trace_id,
             )
@@ -135,13 +140,18 @@ async def execute_read_capability(
                 delay_ms = backoff_ms[min(attempt - 1, len(backoff_ms) - 1)] if backoff_ms else 0
                 logger.warning(
                     "capability_retry trace_id=%s capability=%s attempt=%d reason=%s delay_ms=%d",
-                    trace_id, capability_id, attempt, last_error_type, int(delay_ms),
+                    trace_id,
+                    capability_id,
+                    attempt,
+                    last_error_type,
+                    int(delay_ms),
                 )
                 if delay_ms:
                     await asyncio.sleep(int(delay_ms) / 1000)
                 continue
             envelope = create_result_envelope(
-                capability_id, "UNAVAILABLE",
+                capability_id,
+                "UNAVAILABLE",
                 error={"code": last_error_type, "retryable": True},
                 trace_id=trace_id,
             )
@@ -161,10 +171,13 @@ async def execute_read_capability(
             )
             logger.warning(
                 "capability_output_rejected trace_id=%s capability=%s reason=%s",
-                trace_id, capability_id, error_code,
+                trace_id,
+                capability_id,
+                error_code,
             )
             envelope = create_result_envelope(
-                capability_id, "INVALID_RESPONSE",
+                capability_id,
+                "INVALID_RESPONSE",
                 error={"code": error_code, "retryable": False},
                 trace_id=trace_id,
             )
@@ -173,10 +186,12 @@ async def execute_read_capability(
             logger.warning(
                 "capability_output_rejected trace_id=%s capability=%s "
                 "reason=INVALID_CONNECTOR_ENVELOPE",
-                trace_id, capability_id,
+                trace_id,
+                capability_id,
             )
             envelope = create_result_envelope(
-                capability_id, "INVALID_RESPONSE",
+                capability_id,
+                "INVALID_RESPONSE",
                 error={"code": "INVALID_CONNECTOR_ENVELOPE", "retryable": False},
                 trace_id=trace_id,
             )
@@ -195,7 +210,10 @@ async def execute_read_capability(
             logger.warning(
                 "capability_retry trace_id=%s capability=%s attempt=%d "
                 "reason=PROVIDER_UNAVAILABLE delay_ms=%d",
-                trace_id, capability_id, attempt, int(delay_ms),
+                trace_id,
+                capability_id,
+                attempt,
+                int(delay_ms),
             )
             if delay_ms:
                 await asyncio.sleep(int(delay_ms) / 1000)
@@ -233,7 +251,6 @@ async def execute_read_capability(
     return redact_for_model(json.dumps(envelope, ensure_ascii=False, separators=(",", ":")))
 
 
-
 def build_mcp_agent_tool(capability_id: str, read_executor) -> Any:
     """Build the internal ToolNode adapter and OCCF validation boundary.
 
@@ -244,12 +261,13 @@ def build_mcp_agent_tool(capability_id: str, read_executor) -> Any:
     from langchain_core.tools import StructuredTool
 
     contract = get_capability(capability_id)
-    if (contract.get("kind") != "mcp"
-            or contract.get("authorization", {}).get("agent_invocable") is not True
-            or contract.get("execution", {}).get("effect") not in {"read", "read_only"}):
+    if (
+        contract.get("kind") != "mcp"
+        or contract.get("authorization", {}).get("agent_invocable") is not True
+        or contract.get("execution", {}).get("effect") not in {"read", "read_only"}
+    ):
         raise RuntimeError(
-            "Capability is not an agent-invocable read-only MCP tool: "
-            f"{capability_id}"
+            "Capability is not an agent-invocable read-only MCP tool: " f"{capability_id}"
         )
     base_args_model = pydantic_model_for_schema(
         contract["input_schema"],
@@ -277,4 +295,3 @@ def build_mcp_agent_tool(capability_id: str, read_executor) -> Any:
         args_schema=args_model,
         infer_schema=False,
     )
-

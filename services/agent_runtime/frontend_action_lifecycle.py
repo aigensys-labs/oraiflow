@@ -4,6 +4,7 @@ This module owns the decision to replay a frontend action. Transport adapters ma
 encode approved decisions as AG-UI events, but they must not independently
 reimplement capability effects, idempotency, or transfer ownership rules.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -15,6 +16,7 @@ from shared.contracts.registry import (
     get_registry,
     validate_capability_input,
 )
+
 
 def _is_reserved_transfer_draft_snapshot_call(
     name: str,
@@ -96,7 +98,9 @@ def _is_reserved_transfer_draft_snapshot_call(
 
 
 def _is_contract_safe_ui_state_snapshot_call(
-    name: str, call_id: str, arguments: dict[str, Any],
+    name: str,
+    call_id: str,
+    arguments: dict[str, Any],
 ) -> bool:
     """Validate an idempotent UI-only frontend action before snapshot recovery.
 
@@ -130,7 +134,6 @@ def _is_contract_safe_ui_state_snapshot_call(
     except (ContractViolation, TypeError, ValueError):
         return False
     return True
-
 
 
 def snapshot_recovery_tool_names() -> set[str]:
@@ -211,7 +214,10 @@ def authorize_snapshot_frontend_action(
         return False, "MISSING_ACTION_IDENTITY_OR_ARGUMENTS"
     if name == "prepare_transfer_draft":
         allowed = _is_reserved_transfer_draft_snapshot_call(
-            name, call_id, arguments, turn_id=turn_id,
+            name,
+            call_id,
+            arguments,
+            turn_id=turn_id,
         )
         reason = "TRANSFER_RESERVATION_MATCHED" if allowed else "NO_MATCHING_PENDING_RESERVATION"
         return allowed, reason

@@ -1,4 +1,5 @@
 """Typed errors shared by capability adapters and transport clients."""
+
 from __future__ import annotations
 
 

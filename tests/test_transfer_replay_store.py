@@ -60,7 +60,9 @@ def test_closed_draft_releases_thread_but_same_turn_remains_terminal():
     second = _workflow("trf-second", "act-second")
     assert reserve_transfer_draft_request("thread-1", "turn-2", second)[0] is True
     same_turn_reserved, same_turn_record = reserve_transfer_draft_request(
-        "thread-1", "turn-1", first,
+        "thread-1",
+        "turn-1",
+        first,
     )
     assert same_turn_reserved is False
     assert same_turn_record["status"] == "closed"
@@ -73,7 +75,9 @@ def test_same_agent_turn_id_deduplicates_even_if_thread_metadata_is_rekeyed():
     assert reserve_transfer_draft_request("thread-original", "agent-turn-unique", workflow)[0]
 
     reserved, existing = reserve_transfer_draft_request(
-        "thread-reconstructed", "agent-turn-unique", _workflow("trf-replay", "act-replay"),
+        "thread-reconstructed",
+        "agent-turn-unique",
+        _workflow("trf-replay", "act-replay"),
     )
 
     assert reserved is False

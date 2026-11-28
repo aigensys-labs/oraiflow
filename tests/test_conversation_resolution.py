@@ -32,7 +32,8 @@ def test_shared_resolution_policy_is_configured_by_context_not_separate_algorith
     assert profiles["pending_task"].deterministic_strategies == []
     assert profiles["navigation_confirmation"].deterministic_strategies == ["binary_confirmation"]
     assert profiles["navigation_destination"].deterministic_strategies == [
-        "exact_registered_selection", "binary_confirmation",
+        "exact_registered_selection",
+        "binary_confirmation",
     ]
     assert profiles["contact_selection"].deterministic_strategies == ["exact_registered_selection"]
     assert policy.use_existing_interpretation_call is True
@@ -83,7 +84,8 @@ def test_llm_resolution_must_reference_an_active_context_and_allowed_profile_act
     assert valid == decision
 
     stale, error = validate_interpreted_resolution(
-        decision.model_copy(update={"context_id": "old-offer"}), [_offer()],
+        decision.model_copy(update={"context_id": "old-offer"}),
+        [_offer()],
     )
     assert stale is None
     assert error == "DIALOGUE_CONTEXT_REFERENCE_NOT_ACTIVE"
@@ -91,7 +93,9 @@ def test_llm_resolution_must_reference_an_active_context_and_allowed_profile_act
 
 def test_llm_cannot_use_offer_profile_to_select_an_unregistered_operation():
     decision = ConversationResolutionDecision(
-        action="SELECT_CANDIDATE", context_id="offer-1", selected_candidate_id="contact-1",
+        action="SELECT_CANDIDATE",
+        context_id="offer-1",
+        selected_candidate_id="contact-1",
     )
     validated, error = validate_interpreted_resolution(decision, [_offer()])
     assert validated is None
@@ -107,17 +111,19 @@ def test_new_request_and_topic_change_do_not_require_old_context_reference():
 
 
 def test_interpreter_contract_accepts_optional_dialogue_resolution_without_capability_authority():
-    assessment = TurnInterpretationAssessment.model_validate({
-        "schema_version": "1.0.0",
-        "resolution": "RESOLVED",
-        "tasks": [],
-        "conversation_resolution": {
-            "action": "ACCEPT_CONTEXT",
-            "context_id": "offer-1",
-            "confidence": 0.96,
-            "evidence": "alright",
-        },
-    })
+    assessment = TurnInterpretationAssessment.model_validate(
+        {
+            "schema_version": "1.0.0",
+            "resolution": "RESOLVED",
+            "tasks": [],
+            "conversation_resolution": {
+                "action": "ACCEPT_CONTEXT",
+                "context_id": "offer-1",
+                "confidence": 0.96,
+                "evidence": "alright",
+            },
+        }
+    )
     assert assessment.conversation_resolution.action == "ACCEPT_CONTEXT"
     schema = TurnInterpretationAssessment.model_json_schema()
     assert "capability_id" not in str(schema)
@@ -126,7 +132,9 @@ def test_interpreter_contract_accepts_optional_dialogue_resolution_without_capab
 
 
 def test_interpreter_context_includes_profile_specific_allowed_outcomes():
-    result = resolve_conversation_context("what about APR?", [_offer()], profile_id="assistant_offer")
+    result = resolve_conversation_context(
+        "what about APR?", [_offer()], profile_id="assistant_offer"
+    )
     payload = context_candidate_payload(result)
     assert payload[0]["context_id"] == "offer-1"
     assert "MODIFY_CONTEXT" in payload[0]["allowed_llm_actions"]
@@ -137,8 +145,11 @@ def test_model_context_projection_excludes_runtime_authority_and_execution_field
     from shared.conversation_resolution import ContextResolutionResult, ConversationContextCandidate
 
     candidate = ConversationContextCandidate(
-        context_id="pending-1", profile_id="pending_task", context_type="pending_task",
-        owner_message_id="assistant-1", payload={
+        context_id="pending-1",
+        profile_id="pending_task",
+        context_type="pending_task",
+        owner_message_id="assistant-1",
+        payload={
             "intent_id": "TRANSACTION_ANALYSIS",
             "requested_outcome": "INFORMATION",
             "missing_fields": ["period"],
@@ -148,9 +159,13 @@ def test_model_context_projection_excludes_runtime_authority_and_execution_field
             "arguments": {"customer_id": "must-not-be-exposed"},
         },
     )
-    projected = context_candidate_payload(ContextResolutionResult(
-        status="NEEDS_INTERPRETATION", candidates=(candidate,), profile_id="pending_task",
-    ))
+    projected = context_candidate_payload(
+        ContextResolutionResult(
+            status="NEEDS_INTERPRETATION",
+            candidates=(candidate,),
+            profile_id="pending_task",
+        )
+    )
     assert projected[0]["payload"] == {
         "intent_id": "TRANSACTION_ANALYSIS",
         "requested_outcome": "INFORMATION",
@@ -183,22 +198,25 @@ def test_cross_profile_competition_abstains_instead_of_capturing_a_short_confirm
     assert result.status == "NEEDS_INTERPRETATION"
     assert result.decision is None
     assert {item.profile_id for item in result.candidates} == {
-        "assistant_offer", "navigation_confirmation",
+        "assistant_offer",
+        "navigation_confirmation",
     }
 
 
 def test_legacy_pending_task_payload_defaults_to_task_interaction_kind():
     from shared.pending_task import PendingTaskContext
 
-    legacy = PendingTaskContext.model_validate({
-        "schema_version": "1.0.0",
-        "task_id": "legacy-task-1",
-        "domain": "application",
-        "intent_id": "WORKSPACE_NAVIGATION",
-        "stage": "AWAITING_DESTINATION",
-        "status": "ACTIVE",
-        "state": {"destination_query": "open"},
-    })
+    legacy = PendingTaskContext.model_validate(
+        {
+            "schema_version": "1.0.0",
+            "task_id": "legacy-task-1",
+            "domain": "application",
+            "intent_id": "WORKSPACE_NAVIGATION",
+            "stage": "AWAITING_DESTINATION",
+            "status": "ACTIVE",
+            "state": {"destination_query": "open"},
+        }
+    )
     assert legacy.interaction_kind == "task"
 
 
@@ -245,14 +263,17 @@ def test_indirect_navigation_destination_abstains_to_existing_interpreter():
 
 def test_llm_navigation_selection_must_name_a_current_registered_candidate():
     decision = ConversationResolutionDecision(
-        action="SELECT_CANDIDATE", context_id="nav-1", selected_candidate_id="Academy",
+        action="SELECT_CANDIDATE",
+        context_id="nav-1",
+        selected_candidate_id="Academy",
     )
     valid, error = validate_interpreted_resolution(decision, [_navigation_destination()])
     assert error is None
     assert valid == decision
 
     invalid, error = validate_interpreted_resolution(
-        decision.model_copy(update={"selected_candidate_id": "Admin"}), [_navigation_destination()],
+        decision.model_copy(update={"selected_candidate_id": "Admin"}),
+        [_navigation_destination()],
     )
     assert invalid is None
     assert error == "DIALOGUE_CANDIDATE_NOT_AVAILABLE"
@@ -260,8 +281,12 @@ def test_llm_navigation_selection_must_name_a_current_registered_candidate():
 
 def test_navigation_destination_competing_with_offer_defers_to_interpreter():
     result = resolve_conversation_context(
-        "Academy", [_navigation_destination(), _offer()],
+        "Academy",
+        [_navigation_destination(), _offer()],
     )
     assert result.status == "NEEDS_INTERPRETATION"
     assert result.decision is None
-    assert {item.profile_id for item in result.candidates} == {"navigation_destination", "assistant_offer"}
+    assert {item.profile_id for item in result.candidates} == {
+        "navigation_destination",
+        "assistant_offer",
+    }

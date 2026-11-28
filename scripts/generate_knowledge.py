@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Generate the browser Knowledge catalogue from its shared authored source."""
+
 from __future__ import annotations
 
 import argparse
@@ -33,7 +34,9 @@ def main() -> int:
     generated = render()
     if args.check:
         if not TARGET.exists() or TARGET.read_text(encoding="utf-8") != generated:
-            print("Generated Knowledge catalogue is stale. Run: python scripts/generate_knowledge.py")
+            print(
+                "Generated Knowledge catalogue is stale. Run: python scripts/generate_knowledge.py"
+            )
             return 1
         print("Generated Knowledge catalogue is up to date.")
         return 0

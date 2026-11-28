@@ -8,7 +8,6 @@ import re
 import subprocess
 from pathlib import Path
 
-
 ZERO_SHA = "0" * 40
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 

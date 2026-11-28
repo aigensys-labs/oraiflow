@@ -1,4 +1,5 @@
 """Behavior tests for the standalone OCCF read-capability execution owner."""
+
 from __future__ import annotations
 
 import asyncio
@@ -10,12 +11,14 @@ from shared.contracts.registry import create_result_envelope
 
 
 def _empty_transactions_envelope(trace_id: str = "provider-trace") -> str:
-    return json.dumps(create_result_envelope(
-        "banking.transactions.recent",
-        "EMPTY",
-        data=[],
-        trace_id=trace_id,
-    ))
+    return json.dumps(
+        create_result_envelope(
+            "banking.transactions.recent",
+            "EMPTY",
+            data=[],
+            trace_id=trace_id,
+        )
+    )
 
 
 def test_read_executor_strips_interpretation_transport_before_connector_call():
@@ -25,17 +28,19 @@ def test_read_executor_strips_interpretation_transport_before_connector_call():
         calls.append((name, arguments))
         return _empty_transactions_envelope()
 
-    raw = asyncio.run(execute_read_capability(
-        "get_recent_transactions",
-        {
-            "limit": 6,
-            "orai_intent_id": "RECENT_TRANSACTIONS",
-            "orai_slots": {"limit": "6"},
-            "interpretation_assessment": {"intent_id": "RECENT_TRANSACTIONS"},
-        },
-        connector=connector,
-        trace_id_provider=lambda: "runtime-trace",
-    ))
+    raw = asyncio.run(
+        execute_read_capability(
+            "get_recent_transactions",
+            {
+                "limit": 6,
+                "orai_intent_id": "RECENT_TRANSACTIONS",
+                "orai_slots": {"limit": "6"},
+                "interpretation_assessment": {"intent_id": "RECENT_TRANSACTIONS"},
+            },
+            connector=connector,
+            trace_id_provider=lambda: "runtime-trace",
+        )
+    )
 
     result = json.loads(raw)
     assert calls == [("get_recent_transactions", {"limit": 6})]
@@ -51,12 +56,14 @@ def test_read_executor_rejects_invalid_input_without_calling_connector():
         calls.append((name, arguments))
         return _empty_transactions_envelope()
 
-    raw = asyncio.run(execute_read_capability(
-        "get_recent_transactions",
-        {"limit": 6, "unexpected": "value"},
-        connector=connector,
-        trace_id_provider=lambda: "runtime-trace",
-    ))
+    raw = asyncio.run(
+        execute_read_capability(
+            "get_recent_transactions",
+            {"limit": 6, "unexpected": "value"},
+            connector=connector,
+            trace_id_provider=lambda: "runtime-trace",
+        )
+    )
 
     result = json.loads(raw)
     assert calls == []
@@ -71,12 +78,14 @@ def test_read_executor_does_not_retry_application_tool_errors():
         calls.append((name, arguments))
         raise MCPToolExecutionError(name)
 
-    raw = asyncio.run(execute_read_capability(
-        "get_recent_transactions",
-        {"limit": 6},
-        connector=connector,
-        trace_id_provider=lambda: "runtime-trace",
-    ))
+    raw = asyncio.run(
+        execute_read_capability(
+            "get_recent_transactions",
+            {"limit": 6},
+            connector=connector,
+            trace_id_provider=lambda: "runtime-trace",
+        )
+    )
 
     result = json.loads(raw)
     assert len(calls) == 1
@@ -93,12 +102,14 @@ def test_read_executor_retries_only_the_registered_idempotent_transport_failure(
             raise RuntimeError("temporary transport failure")
         return _empty_transactions_envelope("provider-retry-trace")
 
-    raw = asyncio.run(execute_read_capability(
-        "get_recent_transactions",
-        {"limit": 6},
-        connector=connector,
-        trace_id_provider=lambda: "runtime-trace",
-    ))
+    raw = asyncio.run(
+        execute_read_capability(
+            "get_recent_transactions",
+            {"limit": 6},
+            connector=connector,
+            trace_id_provider=lambda: "runtime-trace",
+        )
+    )
 
     result = json.loads(raw)
     assert len(calls) == 2

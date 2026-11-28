@@ -7,6 +7,7 @@ it ranks authored article sections and returns bounded excerpts with stable
 article references. It is not a vector database and never supplies personal
 financial facts or execution authority.
 """
+
 from __future__ import annotations
 
 import json
@@ -19,11 +20,59 @@ ROOT = Path(__file__).resolve().parents[2]
 CATALOGUE_PATH = ROOT / "shared" / "knowledge" / "catalogue.json"
 
 _STOPWORDS = {
-    "a", "about", "after", "all", "an", "and", "are", "as", "at", "be", "because",
-    "before", "but", "by", "can", "could", "do", "does", "for", "from", "get", "how",
-    "i", "if", "in", "into", "is", "it", "me", "my", "of", "on", "or", "our", "please",
-    "should", "so", "the", "there", "this", "to", "up", "us", "was", "what", "when",
-    "where", "which", "why", "with", "would", "you", "your",
+    "a",
+    "about",
+    "after",
+    "all",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "because",
+    "before",
+    "but",
+    "by",
+    "can",
+    "could",
+    "do",
+    "does",
+    "for",
+    "from",
+    "get",
+    "how",
+    "i",
+    "if",
+    "in",
+    "into",
+    "is",
+    "it",
+    "me",
+    "my",
+    "of",
+    "on",
+    "or",
+    "our",
+    "please",
+    "should",
+    "so",
+    "the",
+    "there",
+    "this",
+    "to",
+    "up",
+    "us",
+    "was",
+    "what",
+    "when",
+    "where",
+    "which",
+    "why",
+    "with",
+    "would",
+    "you",
+    "your",
 }
 
 
@@ -45,9 +94,15 @@ def load_knowledge_catalogue() -> dict[str, Any]:
         value = json.loads(CATALOGUE_PATH.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Knowledge catalogue could not be loaded: {CATALOGUE_PATH}") from exc
-    if not isinstance(value, dict) or not isinstance(value.get("categories"), list) or not isinstance(value.get("articles"), list):
+    if (
+        not isinstance(value, dict)
+        or not isinstance(value.get("categories"), list)
+        or not isinstance(value.get("articles"), list)
+    ):
         raise ValueError("Knowledge catalogue must declare categories and articles arrays")
-    category_ids = [item.get("category_id") for item in value["categories"] if isinstance(item, dict)]
+    category_ids = [
+        item.get("category_id") for item in value["categories"] if isinstance(item, dict)
+    ]
     article_ids = [item.get("article_id") for item in value["articles"] if isinstance(item, dict)]
     if len(category_ids) != len(value["categories"]) or len(set(category_ids)) != len(category_ids):
         raise ValueError("Knowledge category IDs must be present and unique")
@@ -57,29 +112,50 @@ def load_knowledge_catalogue() -> dict[str, Any]:
     known_articles = set(article_ids)
     for article in value["articles"]:
         if article.get("category_id") not in known_categories:
-            raise ValueError(f"Knowledge article {article.get('article_id')} has an unknown category")
-        if not article.get("title") or not article.get("summary") or not isinstance(article.get("sections"), list):
-            raise ValueError(f"Knowledge article {article.get('article_id')} is missing required content")
+            raise ValueError(
+                f"Knowledge article {article.get('article_id')} has an unknown category"
+            )
+        if (
+            not article.get("title")
+            or not article.get("summary")
+            or not isinstance(article.get("sections"), list)
+        ):
+            raise ValueError(
+                f"Knowledge article {article.get('article_id')} is missing required content"
+            )
         unknown = set(article.get("related_article_ids", [])) - known_articles
         if unknown:
-            raise ValueError(f"Knowledge article {article.get('article_id')} references unknown related articles: {sorted(unknown)}")
+            raise ValueError(
+                f"Knowledge article {article.get('article_id')} references unknown related articles: {sorted(unknown)}"
+            )
     for category in value["categories"]:
         unknown = set(category.get("article_ids", [])) - known_articles
         if unknown:
-            raise ValueError(f"Knowledge category {category.get('category_id')} references unknown articles: {sorted(unknown)}")
+            raise ValueError(
+                f"Knowledge category {category.get('category_id')} references unknown articles: {sorted(unknown)}"
+            )
     return value
 
 
 def knowledge_article(article_id: str) -> dict[str, Any] | None:
     """Return a maintained article by stable ID."""
     article_id = str(article_id or "").strip()
-    return next((item for item in load_knowledge_catalogue()["articles"] if item["article_id"] == article_id), None)
+    return next(
+        (
+            item
+            for item in load_knowledge_catalogue()["articles"]
+            if item["article_id"] == article_id
+        ),
+        None,
+    )
 
 
 def articles_for_academy_topic(topic_id: str) -> list[dict[str, Any]]:
     """Return every Knowledge article mapped to an Academy topic."""
     topic_id = str(topic_id or "").strip()
-    return [item for item in load_knowledge_catalogue()["articles"] if item.get("topic_id") == topic_id]
+    return [
+        item for item in load_knowledge_catalogue()["articles"] if item.get("topic_id") == topic_id
+    ]
 
 
 def article_for_academy_topic(topic_id: str, query: str | None = None) -> dict[str, Any] | None:
@@ -90,16 +166,24 @@ def article_for_academy_topic(topic_id: str, query: str | None = None) -> dict[s
     query_tokens = _tokens(query)
 
     def score(article: dict[str, Any]) -> tuple[int, int]:
-        searchable = [article.get("title", ""), article.get("summary", ""), *article.get("keywords", [])]
+        searchable = [
+            article.get("title", ""),
+            article.get("summary", ""),
+            *article.get("keywords", []),
+        ]
         searchable.extend(article.get("follow_up_questions", []))
-        return len(query_tokens & _tokens(" ".join(str(value) for value in searchable))), -articles.index(article)
+        return len(
+            query_tokens & _tokens(" ".join(str(value) for value in searchable))
+        ), -articles.index(article)
 
     return max(articles, key=score)
 
 
 def _section_text(article: dict[str, Any], section: dict[str, Any]) -> str:
     parts = [article.get("title", ""), article.get("summary", ""), section.get("heading", "")]
-    parts.extend(section.get("paragraphs", []) if isinstance(section.get("paragraphs"), list) else [])
+    parts.extend(
+        section.get("paragraphs", []) if isinstance(section.get("paragraphs"), list) else []
+    )
     parts.extend(section.get("bullets", []) if isinstance(section.get("bullets"), list) else [])
     if section.get("example"):
         parts.append(section["example"])
@@ -125,7 +209,8 @@ def retrieve_knowledge(query: str, *, limit: int = 3, min_score: int = 2) -> lis
             section_tokens = _tokens(_section_text(article, section))
             overlap = section_tokens & query_tokens
             keyword_exact = sum(
-                1 for keyword in article.get("keywords", [])
+                1
+                for keyword in article.get("keywords", [])
                 if len(_tokens(str(keyword))) >= 2
                 and f" {re.sub(r'[^a-z0-9]+', ' ', str(keyword).casefold()).strip()} " in padded
             )
@@ -159,7 +244,9 @@ def retrieve_knowledge(query: str, *, limit: int = 3, min_score: int = 2) -> lis
     return selected
 
 
-def knowledge_context_for_query(query: str, *, limit: int = 3, max_chars: int = 3600) -> list[dict[str, Any]]:
+def knowledge_context_for_query(
+    query: str, *, limit: int = 3, max_chars: int = 3600
+) -> list[dict[str, Any]]:
     """Return retrieved references compact enough for an LLM context window."""
     selected: list[dict[str, Any]] = []
     used = 0
@@ -168,17 +255,22 @@ def knowledge_context_for_query(query: str, *, limit: int = 3, max_chars: int = 
         if remaining <= 0:
             break
         excerpt = str(item.get("content", ""))[:remaining]
-        selected.append({
-            "article_id": item["article_id"],
-            "title": item["title"],
-            "section": item["section"],
-            "content": excerpt,
-            "url": item["url"],
-        })
+        selected.append(
+            {
+                "article_id": item["article_id"],
+                "title": item["title"],
+                "section": item["section"],
+                "content": excerpt,
+                "url": item["url"],
+            }
+        )
         used += len(excerpt)
     return selected
 
-def knowledge_follow_up_answer(article_id: str, question: str, *, max_chars: int = 900) -> str | None:
+
+def knowledge_follow_up_answer(
+    article_id: str, question: str, *, max_chars: int = 900
+) -> str | None:
     """Return a concise, authored section answer for an accepted Academy follow-up.
 
     The answer is selected only from the article that owned the offered follow-up;
@@ -213,5 +305,4 @@ def knowledge_follow_up_answer(article_id: str, question: str, *, max_chars: int
     if example and (re.search(r"\b(example|illustrat|calculate|number)\b", question, re.I)):
         parts.append(example)
     answer = "\n\n".join(parts).strip()
-    return answer[:max(100, int(max_chars))] or None
-
+    return answer[: max(100, int(max_chars))] or None

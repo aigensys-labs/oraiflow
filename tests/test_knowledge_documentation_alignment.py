@@ -34,7 +34,6 @@ def test_response_style_document_defines_concise_default_and_relevance_driven_li
     assert "links are optional" in style
 
 
-
 def test_workspace_chat_source_documentation_matches_runtime_ownership():
     from pathlib import Path
 
@@ -51,7 +50,9 @@ def test_knowledge_page_is_browse_only_while_academy_remains_the_chat_surface():
     knowledge_start = source.index("function KnowledgePage")
     academy_start = source.index("function AcademyPage", knowledge_start)
     knowledge_component = source[knowledge_start:academy_start]
-    academy_component = source[academy_start:source.index("const ASSISTANT_CAPABILITY_ICONS", academy_start)]
+    academy_component = source[
+        academy_start : source.index("const ASSISTANT_CAPABILITY_ICONS", academy_start)
+    ]
     assert "CopilotAssistantPanel" not in knowledge_component
     assert "onAsk" not in knowledge_component
     assert "without entering a chat" in knowledge_component
@@ -63,8 +64,11 @@ def test_assistant_capability_suggestions_use_the_component_owned_request_state(
     assert "activeSuggestionRequest" not in source
     assert "suggestionRequest={suggestionRequest}" in source
 
+
 def test_context_resolution_docs_cover_every_registered_profile():
-    policy = json.loads((ROOT / "shared/contracts/decision_routing.json").read_text(encoding="utf-8"))
+    policy = json.loads(
+        (ROOT / "shared/contracts/decision_routing.json").read_text(encoding="utf-8")
+    )
     docs = (ROOT / "docs/CONVERSATION-RESOLUTION.md").read_text(encoding="utf-8")
     profiles = {item["profile_id"] for item in policy["conversation_resolution"]["profiles"]}
     assert profiles
@@ -72,4 +76,3 @@ def test_context_resolution_docs_cover_every_registered_profile():
         assert f"`{profile_id}`" in docs
     assert "NEEDS_INTERPRETATION" in docs
     assert "existing structured" in docs.casefold()
-

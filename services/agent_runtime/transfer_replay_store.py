@@ -6,6 +6,7 @@ DRAFT_REQUESTED ownership across those re-entries. Pending/open reservations
 are pinned; terminal history is pruned. The demo Compose stack runs one Agent
 Runtime worker. Multi-worker deployments must use a shared durable store.
 """
+
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -35,7 +36,8 @@ def _prune(now: float) -> None:
     # a replay into permission to emit another one-shot browser mutation.
     terminal = {"closed", "accepted", "rejected"}
     expired = [
-        key for key, value in _RECORDS.items()
+        key
+        for key, value in _RECORDS.items()
         if str(value.get("status", "")) in terminal
         and now - float(value.get("updated_at", now)) > _TTL_SECONDS
     ]
@@ -84,14 +86,16 @@ def get_active_transfer_draft(thread_id: str) -> dict[str, Any] | None:
 
 
 def reserve_transfer_draft_request(
-    thread_id: str, turn_id: str, workflow: dict[str, Any],
+    thread_id: str,
+    turn_id: str,
+    workflow: dict[str, Any],
 ) -> tuple[bool, dict[str, Any]]:
     """Atomically reserve one draft action; return the existing owner on replay.
 
-    Only one pending/open draft may exist per conversation thread. This closes
-'the race between concurrent AG-UI continuations before a browser receipt is
-returned, even when their serialized messages no longer contain the workflow
-metadata or parseable tool-call arguments.
+        Only one pending/open draft may exist per conversation thread. This closes
+    'the race between concurrent AG-UI continuations before a browser receipt is
+    returned, even when their serialized messages no longer contain the workflow
+    metadata or parseable tool-call arguments.
     """
     key = _identity(thread_id, turn_id)
     if not key[1]:
@@ -111,10 +115,9 @@ metadata or parseable tool-call arguments.
 
         for other_key in list(reversed(_RECORDS)):
             other = _RECORDS[other_key]
-            if (
-                str(other.get("thread_id", "__default__")) == str(thread_id or "__default__")
-                and str(other.get("status", "")) in {"pending", "open"}
-            ):
+            if str(other.get("thread_id", "__default__")) == str(
+                thread_id or "__default__"
+            ) and str(other.get("status", "")) in {"pending", "open"}:
                 _RECORDS.move_to_end(other_key)
                 return False, deepcopy(other)
 
@@ -152,8 +155,7 @@ def update_transfer_draft_request(
         _prune(now)
         existing = _RECORDS.get(key)
         if existing is not None and (
-            existing.get("workflow_id") != workflow_id
-            or existing.get("action_id") != action_id
+            existing.get("workflow_id") != workflow_id or existing.get("action_id") != action_id
         ):
             raise ValueError("Transfer lifecycle update does not match the reserved action")
         record = {

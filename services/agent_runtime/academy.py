@@ -4,6 +4,7 @@ This module owns topic matching and educational copy assembly. It does not
 make authorization decisions or perform financial-data reads; personal topics
 only declare which registered intent the Agent Runtime must execute.
 """
+
 from __future__ import annotations
 
 import re
@@ -13,14 +14,17 @@ from typing import Any
 from shared.contracts.registry import get_registry
 from services.agent_runtime.intent_contracts import discover_intent_candidates
 from services.agent_runtime.knowledge_base import (
-    article_for_academy_topic, articles_for_academy_topic, load_knowledge_catalogue,
+    article_for_academy_topic,
+    articles_for_academy_topic,
+    load_knowledge_catalogue,
 )
 from services.agent_runtime.message_content import message_content_to_text
 from shared.pending_task import PendingTaskContext, latest_pending_task, message_type, message_value
 from shared.conversation_resolution import (
-    ConversationContextCandidate, binary_confirmation_strategy, resolve_conversation_context,
+    ConversationContextCandidate,
+    binary_confirmation_strategy,
+    resolve_conversation_context,
 )
-
 
 
 def academy_pending_task_context(
@@ -47,6 +51,7 @@ def academy_pending_task_context(
         source_message_id=source_id,
         state=dict(follow_up or {}),
     )
+
 
 def academy_topic_catalogue() -> dict[str, dict[str, Any]]:
     """Return the registry-backed Academy topic catalogue keyed by stable ID."""
@@ -96,7 +101,9 @@ def academy_topic_matches(text: str, *, limit: int = 3) -> list[tuple[dict[str, 
             continue
         score = 0
         seen_terms: set[str] = set()
-        for keyword in topic.get("keywords", []) if isinstance(topic.get("keywords", []), list) else []:
+        for keyword in (
+            topic.get("keywords", []) if isinstance(topic.get("keywords", []), list) else []
+        ):
             phrase = _normalised_topic_text(str(keyword))
             if not phrase or phrase in seen_terms:
                 continue
@@ -110,7 +117,9 @@ def academy_topic_matches(text: str, *, limit: int = 3) -> list[tuple[dict[str, 
         if title and title in query:
             score += 2
         title_words = title.split()
-        title_phrases = [" ".join(title_words[index:index + 2]) for index in range(len(title_words) - 1)]
+        title_phrases = [
+            " ".join(title_words[index : index + 2]) for index in range(len(title_words) - 1)
+        ]
         if any(phrase and f" {phrase} " in f" {query} " for phrase in title_phrases):
             score += 3
         # Curated follow-up questions are controlled continuation prompts.
@@ -118,7 +127,8 @@ def academy_topic_matches(text: str, *, limit: int = 3) -> list[tuple[dict[str, 
         # even when several articles share one Academy topic.
         for article in articles_for_academy_topic(str(topic.get("topic_id", ""))):
             if any(
-                (follow_up_phrase := _normalised_topic_text(str(follow_up))) and follow_up_phrase in query
+                (follow_up_phrase := _normalised_topic_text(str(follow_up)))
+                and follow_up_phrase in query
                 for follow_up in article.get("follow_up_questions", [])
             ):
                 score += 12
@@ -127,7 +137,7 @@ def academy_topic_matches(text: str, *, limit: int = 3) -> list[tuple[dict[str, 
             scored.append((topic, score))
     # Python's stable sort preserves the explicit catalogue order on equal scores.
     scored.sort(key=lambda item: item[1], reverse=True)
-    return scored[:max(1, int(limit))]
+    return scored[: max(1, int(limit))]
 
 
 def academy_topic_ids_for_personal_request(text: str, *, limit: int = 2) -> list[str]:
@@ -156,12 +166,15 @@ def academy_topic_ids_for_personal_request(text: str, *, limit: int = 2) -> list
         specific_topics = [topic_id for topic_id in selected if topic_id not in personal_topic_ids]
         if specific_topics:
             selected = specific_topics
-    return selected[:max(1, min(int(limit), 3))]
+    return selected[: max(1, min(int(limit), 3))]
 
 
 def _topic_query_relevant(text: str, topic: dict[str, Any]) -> bool:
     topic_id = str(topic.get("topic_id", ""))
-    return any(str(item.get("topic_id", "")) == topic_id for item, _score in academy_topic_matches(text, limit=6))
+    return any(
+        str(item.get("topic_id", "")) == topic_id
+        for item, _score in academy_topic_matches(text, limit=6)
+    )
 
 
 def _topic_has_local_personal_reference(text: str, topic: dict[str, Any]) -> bool:
@@ -172,12 +185,19 @@ def _topic_has_local_personal_reference(text: str, topic: dict[str, Any]) -> boo
     to a keyword/title belonging to the topic that declares the read.
     """
     words = _normalised_topic_text(text).split()
-    owner_terms = get_registry().get("application_policy", {}).get(
-        "academy_personal_reference_terms", ["my", "mine", "our", "ours", "current", "recorded", "personal"],
+    owner_terms = (
+        get_registry()
+        .get("application_policy", {})
+        .get(
+            "academy_personal_reference_terms",
+            ["my", "mine", "our", "ours", "current", "recorded", "personal"],
+        )
     )
     owner_positions = {
-        index for index, word in enumerate(words)
-        if word in {token for term in owner_terms for token in _normalised_topic_text(str(term)).split()}
+        index
+        for index, word in enumerate(words)
+        if word
+        in {token for term in owner_terms for token in _normalised_topic_text(str(term)).split()}
     }
     if not owner_positions:
         return False
@@ -188,10 +208,12 @@ def _topic_has_local_personal_reference(text: str, topic: dict[str, Any]) -> boo
         if not term_words:
             continue
         for start in range(0, len(words) - len(term_words) + 1):
-            if words[start:start + len(term_words)] != term_words:
+            if words[start : start + len(term_words)] != term_words:
                 continue
             end = start + len(term_words) - 1
-            if any(min(abs(position - start), abs(position - end)) <= 4 for position in owner_positions):
+            if any(
+                min(abs(position - start), abs(position - end)) <= 4 for position in owner_positions
+            ):
                 return True
     return False
 
@@ -241,7 +263,8 @@ def academy_direct_guidance_for_request(text: str) -> str | None:
         return None
     best_score = ranked[0][1]
     selected = [
-        topic for topic, score in ranked
+        topic
+        for topic, score in ranked
         if score >= max(2, best_score - 1)
         and str(topic.get("response_policy", "")) == "catalogue_direct"
         and bool(str(topic.get("customer_explanation") or topic.get("description") or "").strip())
@@ -252,7 +275,11 @@ def academy_direct_guidance_for_request(text: str) -> str | None:
     # Only combine two concepts when the customer explicitly asks to compare
     # them. Otherwise answer the strongest matching topic and let the customer
     # choose the next conversational step.
-    comparison = bool(re.search(r"\b(compare|comparison|difference|different|versus|vs\.?|both|between)\b", text, re.I))
+    comparison = bool(
+        re.search(
+            r"\b(compare|comparison|difference|different|versus|vs\.?|both|between)\b", text, re.I
+        )
+    )
     selected = selected[:2] if comparison else selected[:1]
     return academy_catalogue_explanation(
         text,
@@ -270,7 +297,10 @@ _KNOWLEDGE_DEEP_DIVE_REQUEST = re.compile(
 
 
 def _selected_academy_topics(
-    text: str, *, topic_ids: list[str] | None = None, require_customer_explanation: bool = False,
+    text: str,
+    *,
+    topic_ids: list[str] | None = None,
+    require_customer_explanation: bool = False,
 ) -> list[dict[str, Any]]:
     catalogue = academy_topic_catalogue()
     if topic_ids:
@@ -281,19 +311,34 @@ def _selected_academy_topics(
             selected = []
         else:
             best = ranked[0][1]
-            comparison = bool(re.search(r"\b(compare|comparison|difference|different|versus|vs\.?|both|between)\b", text, re.I))
-            selected = [topic for topic, score in ranked if score >= max(2, best - 1)][:2 if comparison else 1]
+            comparison = bool(
+                re.search(
+                    r"\b(compare|comparison|difference|different|versus|vs\.?|both|between)\b",
+                    text,
+                    re.I,
+                )
+            )
+            selected = [topic for topic, score in ranked if score >= max(2, best - 1)][
+                : 2 if comparison else 1
+            ]
     if require_customer_explanation:
-        selected = [topic for topic in selected if str(topic.get("customer_explanation") or "").strip()]
+        selected = [
+            topic for topic in selected if str(topic.get("customer_explanation") or "").strip()
+        ]
     return selected
 
 
 def academy_follow_up_for_request(
-    text: str, *, topic_ids: list[str] | None = None, require_customer_explanation: bool = False,
+    text: str,
+    *,
+    topic_ids: list[str] | None = None,
+    require_customer_explanation: bool = False,
 ) -> dict[str, str] | None:
     """Return one curated, bounded follow-up owned by the selected Knowledge article."""
     selected = _selected_academy_topics(
-        text, topic_ids=topic_ids, require_customer_explanation=require_customer_explanation,
+        text,
+        topic_ids=topic_ids,
+        require_customer_explanation=require_customer_explanation,
     )
     normalized_request = _normalised_topic_text(text)
     for topic in selected:
@@ -322,7 +367,11 @@ def academy_follow_up_from_offer_text(content: str) -> dict[str, str] | None:
     text = str(content or "")
     for article in load_knowledge_catalogue().get("articles", []):
         authored_offer = str(article.get("chat_follow_up_offer", "")).strip()
-        questions = [str(value).strip() for value in article.get("follow_up_questions", []) if str(value).strip()]
+        questions = [
+            str(value).strip()
+            for value in article.get("follow_up_questions", [])
+            if str(value).strip()
+        ]
         selected = next((question for question in questions if question in text), None)
         if authored_offer and authored_offer in text and questions:
             return {
@@ -344,8 +393,10 @@ def academy_follow_up_from_offer_text(content: str) -> dict[str, str] | None:
 def academy_is_affirmative_confirmation(text: str) -> bool:
     """Use the shared binary-resolution strategy for an isolated affirmative."""
     candidate = ConversationContextCandidate(
-        context_id="academy-offer-probe", profile_id="assistant_offer",
-        context_type="assistant_offer", owner_message_id="academy-offer-probe",
+        context_id="academy-offer-probe",
+        profile_id="assistant_offer",
+        context_type="assistant_offer",
+        owner_message_id="academy-offer-probe",
     )
     decision = binary_confirmation_strategy(text, candidate)
     return bool(decision and decision.action == "ACCEPT_CONTEXT")
@@ -362,7 +413,9 @@ def academy_offer_context_from_transcript(
     )
     if latest_human < 0:
         return None
-    owner = next((item for item in reversed(items[:latest_human]) if message_type(item) == "ai"), None)
+    owner = next(
+        (item for item in reversed(items[:latest_human]) if message_type(item) == "ai"), None
+    )
     if owner is None:
         return None
     content = message_content_to_text(message_value(owner, "content", ""))
@@ -388,7 +441,9 @@ def academy_offer_context_from_transcript(
     }
 
 
-def academy_follow_up_from_transcript(messages: list[Any] | tuple[Any, ...]) -> dict[str, str] | None:
+def academy_follow_up_from_transcript(
+    messages: list[Any] | tuple[Any, ...],
+) -> dict[str, str] | None:
     """Resolve only an offer in the immediately preceding assistant message.
 
     This provides a transport-safe fallback when AG-UI omits custom pending
@@ -424,11 +479,16 @@ def academy_follow_up_offer(follow_up: dict[str, str] | None) -> str | None:
 
 
 def academy_catalogue_explanation(
-    text: str, *, topic_ids: list[str] | None = None, require_customer_explanation: bool = False,
+    text: str,
+    *,
+    topic_ids: list[str] | None = None,
+    require_customer_explanation: bool = False,
 ) -> str | None:
     """Render concise chat guidance, then offer a controlled optional continuation."""
     selected = _selected_academy_topics(
-        text, topic_ids=topic_ids, require_customer_explanation=require_customer_explanation,
+        text,
+        topic_ids=topic_ids,
+        require_customer_explanation=require_customer_explanation,
     )
     if not selected:
         return None
@@ -440,7 +500,12 @@ def academy_catalogue_explanation(
         article = article_for_academy_topic(topic_id, text)
         if primary_article is None and article:
             primary_article = article
-        concise = str((article or {}).get("chat_summary") or topic.get("customer_explanation") or topic.get("description") or "").strip()
+        concise = str(
+            (article or {}).get("chat_summary")
+            or topic.get("customer_explanation")
+            or topic.get("description")
+            or ""
+        ).strip()
         if concise:
             answers.append(concise)
     if not answers:
@@ -448,7 +513,8 @@ def academy_catalogue_explanation(
 
     message = " ".join(answers)
     follow_up = academy_follow_up_for_request(
-        text, topic_ids=[str(topic.get("topic_id", "")) for topic in selected],
+        text,
+        topic_ids=[str(topic.get("topic_id", "")) for topic in selected],
         require_customer_explanation=require_customer_explanation,
     )
     offer = academy_follow_up_offer(follow_up)
@@ -503,10 +569,13 @@ def render_financial_health_explanation(data: dict[str, Any], customer_text: str
         "LIABILITIES_EXCEED_ASSETS": "Warning",
         "INSUFFICIENT_DATA": "Not enough recorded data",
     }
-    detailed = bool(re.search(
-        r"\b(?:breakdown|in detail|detailed|show all|all figures|how is it calculated|walk me through)\b",
-        customer_text or "", re.I,
-    ))
+    detailed = bool(
+        re.search(
+            r"\b(?:breakdown|in detail|detailed|show all|all figures|how is it calculated|walk me through)\b",
+            customer_text or "",
+            re.I,
+        )
+    )
     snapshots: list[str] = []
     for position in positions[:2]:
         if not isinstance(position, dict):
@@ -516,7 +585,9 @@ def render_financial_health_explanation(data: dict[str, Any], customer_text: str
             continue
         status = str(position.get("status") or "INSUFFICIENT_DATA")
         loans = _format_minor_for_health(position.get("loan_liabilities_minor"), currency)
-        liabilities = _format_minor_for_health(position.get("total_recorded_liabilities_minor"), currency)
+        liabilities = _format_minor_for_health(
+            position.get("total_recorded_liabilities_minor"), currency
+        )
         assets = _format_minor_for_health(position.get("recorded_deposit_assets_minor"), currency)
         equity = _format_minor_for_health(position.get("recorded_equity_minor"), currency)
         loan_equity = _format_ratio_bps(position.get("loan_to_equity_bps"))
@@ -536,7 +607,9 @@ def render_financial_health_explanation(data: dict[str, Any], customer_text: str
         " It covers recorded ORAIflow deposits and registered loan principal only—not external assets or income. "
         "This snapshot cannot show a trend or repayment affordability."
     )
-    if re.search(r"\b(credit score|credit scores|credit report|bureau)\b", customer_text or "", re.I):
+    if re.search(
+        r"\b(credit score|credit scores|credit report|bureau)\b", customer_text or "", re.I
+    ):
         answer += " A bureau score uses credit-history information; this indicator is not one."
     else:
         answer += " It is not a credit score."
@@ -553,7 +626,9 @@ def render_personal_financial_health_response(data: dict[str, Any], customer_tex
     snapshot = render_financial_health_explanation(data, customer_text)
     topic_ids = academy_topic_ids_for_personal_request(customer_text, limit=2)
     education = academy_catalogue_explanation(
-        customer_text, topic_ids=topic_ids, require_customer_explanation=True,
+        customer_text,
+        topic_ids=topic_ids,
+        require_customer_explanation=True,
     )
     if not education:
         return snapshot
@@ -589,18 +664,27 @@ def render_loan_schedule_explanation(data: dict[str, Any], customer_text: str = 
     monthly = _money_from_minor(data.get("monthly_payment_minor"), currency)
     total_interest = _money_from_minor(data.get("total_interest_minor"), currency)
     total_repayment = _money_from_minor(data.get("total_repayment_minor"), currency)
-    term = data.get("term_months") if isinstance(data.get("term_months"), int) and not isinstance(data.get("term_months"), bool) else None
+    term = (
+        data.get("term_months")
+        if isinstance(data.get("term_months"), int)
+        and not isinstance(data.get("term_months"), bool)
+        else None
+    )
     rate_bps = data.get("annual_interest_rate_bps")
     if isinstance(rate_bps, int) and not isinstance(rate_bps, bool):
         from decimal import Decimal
+
         annual_rate = f"{Decimal(rate_bps) / Decimal(100):.2f}%"
     else:
         annual_rate = "not provided"
 
-    is_schedule_request = bool(re.search(
-        r"\b(schedule|instalments?|installments?|repayment table|payment breakdown|month by month|each payment)\b",
-        customer_text or "", re.I,
-    ))
+    is_schedule_request = bool(
+        re.search(
+            r"\b(schedule|instalments?|installments?|repayment table|payment breakdown|month by month|each payment)\b",
+            customer_text or "",
+            re.I,
+        )
+    )
     term_text = f"{term} months" if term else "term not provided"
     answer = (
         f"{name}: {principal} original, {outstanding} outstanding over {term_text}. "
@@ -614,7 +698,9 @@ def render_loan_schedule_explanation(data: dict[str, Any], customer_text: str = 
     )
 
     if is_schedule_request:
-        installments = data.get("installments") if isinstance(data.get("installments"), list) else []
+        installments = (
+            data.get("installments") if isinstance(data.get("installments"), list) else []
+        )
         rows: list[str] = []
         for item in installments[:3]:
             if not isinstance(item, dict):

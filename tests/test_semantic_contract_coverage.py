@@ -1,4 +1,5 @@
 """Keep the generated semantic coverage inventory aligned with OCCF."""
+
 from __future__ import annotations
 
 import json

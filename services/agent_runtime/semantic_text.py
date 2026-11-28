@@ -1,4 +1,5 @@
 """Small, bounded text helpers for contract-grounded semantic normalization."""
+
 from __future__ import annotations
 
 import re
@@ -40,11 +41,13 @@ def _levenshtein_distance(left: str, right: str) -> int:
     for row, left_char in enumerate(left, start=1):
         current = [row]
         for column, right_char in enumerate(right, start=1):
-            current.append(min(
-                current[-1] + 1,
-                previous[column] + 1,
-                previous[column - 1] + (left_char != right_char),
-            ))
+            current.append(
+                min(
+                    current[-1] + 1,
+                    previous[column] + 1,
+                    previous[column - 1] + (left_char != right_char),
+                )
+            )
         previous = current
     return previous[-1]
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Generate an intent-by-intent semantic contract inventory from OCCF."""
+
 from __future__ import annotations
 
 import json
@@ -49,28 +50,26 @@ def render_semantic_coverage(registry: dict[str, Any]) -> str:
         presentation = plan.get("presentation") or "—"
         response_mode = plan.get("response_mode") or "—"
         recognition = intent.get("recognition") if isinstance(intent, dict) else {}
-        recognition_mode = (
-            recognition.get("mode", "—")
-            if isinstance(recognition, dict)
-            else "—"
-        )
+        recognition_mode = recognition.get("mode", "—") if isinstance(recognition, dict) else "—"
         row_template = (
             "| `{intent}` | {recognition} | {mode} | {semantic} | {required} | "
             "{required_entities} | {optional} | {optional_entities} | "
             "{capability} | `{presentation}` |"
         )
-        rows.append(row_template.format(
-            intent=_escape_cell(intent_id),
-            recognition=_escape_cell(recognition_mode),
-            mode=_escape_cell(response_mode),
-            semantic=semantic_fields,
-            required=required,
-            required_entities=required_entities,
-            optional=optional,
-            optional_entities=optional_entities,
-            capability=capability_text,
-            presentation=_escape_cell(presentation),
-        ))
+        rows.append(
+            row_template.format(
+                intent=_escape_cell(intent_id),
+                recognition=_escape_cell(recognition_mode),
+                mode=_escape_cell(response_mode),
+                semantic=semantic_fields,
+                required=required,
+                required_entities=required_entities,
+                optional=optional,
+                optional_entities=optional_entities,
+                capability=capability_text,
+                presentation=_escape_cell(presentation),
+            )
+        )
 
     total = len(intents)
     percentage = (100 * with_semantics / total) if total else 0

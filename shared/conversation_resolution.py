@@ -5,6 +5,7 @@ interpretation call. It does not interpret language with an LLM, select
 capabilities, or authorize execution. Domain adapters supply bounded strategies;
 uncertain results are deliberately returned to the normal interpreter.
 """
+
 from __future__ import annotations
 
 import re
@@ -29,8 +30,12 @@ ResolutionAction = Literal[
 ]
 
 _CONTEXT_REQUIRED_ACTIONS = {
-    "ACCEPT_CONTEXT", "DECLINE_CONTEXT", "CONTINUE_CONTEXT",
-    "MODIFY_CONTEXT", "ANSWER_CLARIFICATION", "SELECT_CANDIDATE",
+    "ACCEPT_CONTEXT",
+    "DECLINE_CONTEXT",
+    "CONTINUE_CONTEXT",
+    "MODIFY_CONTEXT",
+    "ANSWER_CLARIFICATION",
+    "SELECT_CANDIDATE",
 }
 _CONTEXT_OPTIONAL_ACTIONS = {"ASK_CLARIFICATION"}
 
@@ -88,34 +93,66 @@ def _normalise_reply(value: str) -> str:
 
 
 def binary_confirmation_strategy(
-    message: str, candidate: ConversationContextCandidate,
+    message: str,
+    candidate: ConversationContextCandidate,
 ) -> ConversationResolutionDecision | None:
     """Resolve only an unambiguous, standalone yes/no against one active context."""
     del candidate  # The candidate is required by the strategy contract, not phrase matching.
     value = _normalise_reply(message)
     affirmative = {
-        "yes", "yes please", "yeah", "yeah please", "yep", "yep please",
-        "ok", "okay", "alright", "sure", "sure please", "certainly", "absolutely",
-        "yes please", "yeah please", "yep please", "please do", "please", "do it",
-        "go ahead", "sounds good", "that would help", "walk me through it", "explain that",
+        "yes",
+        "yes please",
+        "yeah",
+        "yeah please",
+        "yep",
+        "yep please",
+        "ok",
+        "okay",
+        "alright",
+        "sure",
+        "sure please",
+        "certainly",
+        "absolutely",
+        "yes please",
+        "yeah please",
+        "yep please",
+        "please do",
+        "please",
+        "do it",
+        "go ahead",
+        "sounds good",
+        "that would help",
+        "walk me through it",
+        "explain that",
     }
     negative = {
-        "no", "no thanks", "not now", "maybe later", "cancel", "leave it",
-        "no please", "rather not",
+        "no",
+        "no thanks",
+        "not now",
+        "maybe later",
+        "cancel",
+        "leave it",
+        "no please",
+        "rather not",
     }
     if value in affirmative:
         return ConversationResolutionDecision(
-            action="ACCEPT_CONTEXT", confidence=1.0, evidence=str(message).strip()[:240],
+            action="ACCEPT_CONTEXT",
+            confidence=1.0,
+            evidence=str(message).strip()[:240],
         )
     if value in negative:
         return ConversationResolutionDecision(
-            action="DECLINE_CONTEXT", confidence=1.0, evidence=str(message).strip()[:240],
+            action="DECLINE_CONTEXT",
+            confidence=1.0,
+            evidence=str(message).strip()[:240],
         )
     return None
 
 
 def exact_registered_selection_strategy(
-    message: str, candidate: ConversationContextCandidate,
+    message: str,
+    candidate: ConversationContextCandidate,
 ) -> ConversationResolutionDecision | None:
     """Resolve an exact label/alias from the bounded choices owned by a context."""
     value = _normalise_reply(message)
@@ -138,15 +175,16 @@ def exact_registered_selection_strategy(
         else:
             continue
         if candidate_id and any(
-            _normalise_reply(option) == value
-            for option in [label, *aliases] if option.strip()
+            _normalise_reply(option) == value for option in [label, *aliases] if option.strip()
         ):
             matched_ids.append(candidate_id)
     if len(matched_ids) != 1:
         return None
     return ConversationResolutionDecision(
-        action="SELECT_CANDIDATE", selected_candidate_id=matched_ids[0],
-        confidence=1.0, evidence=str(message).strip()[:240],
+        action="SELECT_CANDIDATE",
+        selected_candidate_id=matched_ids[0],
+        confidence=1.0,
+        evidence=str(message).strip()[:240],
     )
 
 
@@ -156,7 +194,11 @@ def _coerce_candidates(
     parsed: list[ConversationContextCandidate] = []
     for item in candidates or ():
         try:
-            candidate = item if isinstance(item, ConversationContextCandidate) else ConversationContextCandidate.model_validate(item)
+            candidate = (
+                item
+                if isinstance(item, ConversationContextCandidate)
+                else ConversationContextCandidate.model_validate(item)
+            )
         except (ValidationError, TypeError, ValueError):
             continue
         if candidate.status == "ACTIVE":
@@ -185,7 +227,8 @@ def resolve_conversation_context(
 
     policy = load_decision_routing_policy().conversation_resolution
     matching_profiles = [
-        item for item in policy.profiles
+        item
+        for item in policy.profiles
         if (profile_id is None or item.profile_id == profile_id)
         and any(candidate.profile_id == item.profile_id for candidate in active)
     ]
@@ -199,13 +242,18 @@ def resolve_conversation_context(
 
     profile = matching_profiles[0]
     eligible = tuple(
-        item for item in active
+        item
+        for item in active
         if item.profile_id == profile.profile_id and item.context_type in profile.context_types
     )
     if not eligible:
-        return ContextResolutionResult(status="NEEDS_INTERPRETATION", candidates=active, profile_id=profile.profile_id)
+        return ContextResolutionResult(
+            status="NEEDS_INTERPRETATION", candidates=active, profile_id=profile.profile_id
+        )
     if len(eligible) != 1:
-        return ContextResolutionResult(status="NEEDS_INTERPRETATION", candidates=eligible, profile_id=profile.profile_id)
+        return ContextResolutionResult(
+            status="NEEDS_INTERPRETATION", candidates=eligible, profile_id=profile.profile_id
+        )
 
     registry = {
         "binary_confirmation": binary_confirmation_strategy,
@@ -222,16 +270,24 @@ def resolve_conversation_context(
             continue
         if decision.action not in profile.allowed_deterministic_actions:
             continue
-        if decision.confidence is None or decision.confidence < policy.deterministic_confidence_threshold:
+        if (
+            decision.confidence is None
+            or decision.confidence < policy.deterministic_confidence_threshold
+        ):
             continue
         validated = decision.model_copy(update={"context_id": candidate.context_id})
         return ContextResolutionResult(
-            status="DETERMINISTIC", decision=validated, candidates=(candidate,),
-            profile_id=profile.profile_id, strategy_id=strategy_id,
+            status="DETERMINISTIC",
+            decision=validated,
+            candidates=(candidate,),
+            profile_id=profile.profile_id,
+            strategy_id=strategy_id,
         )
 
     return ContextResolutionResult(
-        status="NEEDS_INTERPRETATION", candidates=eligible, profile_id=profile.profile_id,
+        status="NEEDS_INTERPRETATION",
+        candidates=eligible,
+        profile_id=profile.profile_id,
     )
 
 
@@ -243,7 +299,11 @@ def validate_interpreted_resolution(
     if decision is None:
         return None, None
     try:
-        parsed = decision if isinstance(decision, ConversationResolutionDecision) else ConversationResolutionDecision.model_validate(decision)
+        parsed = (
+            decision
+            if isinstance(decision, ConversationResolutionDecision)
+            else ConversationResolutionDecision.model_validate(decision)
+        )
     except (ValidationError, TypeError, ValueError):
         return None, "INVALID_DIALOGUE_RESOLUTION_SCHEMA"
 
@@ -253,7 +313,11 @@ def validate_interpreted_resolution(
         if target is None:
             return None, "DIALOGUE_CONTEXT_REFERENCE_NOT_ACTIVE"
         profile = next(
-            (item for item in load_decision_routing_policy().conversation_resolution.profiles if item.profile_id == target.profile_id),
+            (
+                item
+                for item in load_decision_routing_policy().conversation_resolution.profiles
+                if item.profile_id == target.profile_id
+            ),
             None,
         )
         if profile is None or parsed.action not in profile.allowed_llm_actions:
@@ -277,7 +341,11 @@ def validate_interpreted_resolution(
         if target is None:
             return None, "DIALOGUE_CONTEXT_REFERENCE_NOT_ACTIVE"
         profile = next(
-            (item for item in load_decision_routing_policy().conversation_resolution.profiles if item.profile_id == target.profile_id),
+            (
+                item
+                for item in load_decision_routing_policy().conversation_resolution.profiles
+                if item.profile_id == target.profile_id
+            ),
             None,
         )
         if profile is None or parsed.action not in profile.allowed_llm_actions:
@@ -302,16 +370,15 @@ def context_candidate_payload(
         # Only the profile's explicitly declared semantic context is exposed to
         # the model. Runtime-only workflow/action IDs, tool names, capability IDs
         # and execution arguments remain on the server side.
-        model_context = {
-            key: value for key, value in item.payload.items()
-            if key in allowed_fields
-        }
-        payload.append({
-            "context_id": item.context_id,
-            "profile_id": item.profile_id,
-            "context_type": item.context_type,
-            "status": item.status,
-            "payload": model_context,
-            "allowed_llm_actions": list(profile.allowed_llm_actions) if profile else [],
-        })
+        model_context = {key: value for key, value in item.payload.items() if key in allowed_fields}
+        payload.append(
+            {
+                "context_id": item.context_id,
+                "profile_id": item.profile_id,
+                "context_type": item.context_type,
+                "status": item.status,
+                "payload": model_context,
+                "allowed_llm_actions": list(profile.allowed_llm_actions) if profile else [],
+            }
+        )
     return payload

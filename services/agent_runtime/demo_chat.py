@@ -4,6 +4,7 @@ The primary CopilotKit path uses the Agent graph and shared task/capability
 owners. This module is deliberately isolated because the direct ``/api/chat``
 route is diagnostic-only and does not create browser actions or transfer drafts.
 """
+
 from __future__ import annotations
 
 import json
@@ -32,12 +33,26 @@ async def run_demo_chat(message: str) -> tuple[str, list[str]]:
             + summary,
             ["list_customer_accounts"],
         )
-    transfer_history_query = any(phrase in lower for phrase in (
-        "did my", "has my", "was my", "was that transfer", "recent transfer",
-        "completed transfer", "settled transfer", "transfer history",
-        "payment status", "transfer status", "check the transfer",
-        "was the transfer", "did the transfer", "go through", "went through",
-    ))
+    transfer_history_query = any(
+        phrase in lower
+        for phrase in (
+            "did my",
+            "has my",
+            "was my",
+            "was that transfer",
+            "recent transfer",
+            "completed transfer",
+            "settled transfer",
+            "transfer history",
+            "payment status",
+            "transfer status",
+            "check the transfer",
+            "was the transfer",
+            "did the transfer",
+            "go through",
+            "went through",
+        )
+    )
     transaction_query = any(
         term in lower
         for term in ("transaction", "spending", "spent", "activity", "recent", "history")
