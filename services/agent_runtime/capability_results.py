@@ -239,13 +239,40 @@ def render_transaction_analysis_summary(data: dict[str, Any]) -> str:
 
     merchant_query = str(data.get("merchant_query") or "").strip()
     category_query = str(data.get("category_query") or "").strip()
-    filter_label = merchant_query or category_query.replace("_", " ").casefold()
+    transfer_only = category_query.strip().upper() == "TRANSFER"
+    filter_label = merchant_query or (
+        category_query.replace("_", " ").casefold() if not transfer_only else ""
+    )
     if count == 0:
+        if transfer_only:
+            target = (
+                f" with recorded descriptions containing '{merchant_query}'"
+                if merchant_query
+                else ""
+            )
+            return f"I found no booked outgoing transfers{target} {period}."
         if filter_label:
             return f"I found no booked transactions matching {filter_label} {period}."
+        if mode == "net_cash_flow":
+            return f"I found no booked transactions to calculate net cash flow from {period}."
+        if flow == "inflows" and mode == "recurring_inflows":
+            return (
+                f"I found no recorded incoming-payment transactions {period}, "
+                "so I can't assess a salary or recurring-income pattern for that period."
+            )
+        if flow == "inflows":
+            return f"I found no booked incoming-payment transactions {period}."
         return f"I found no matching booked transactions {period}."
 
-    if flow == "outflows":
+    if mode == "net_cash_flow":
+        activity_label = "net cash flow"
+    elif transfer_only and flow == "outflows":
+        activity_label = (
+            f"recorded outgoing transfers with descriptions containing '{merchant_query}'"
+            if merchant_query
+            else "recorded outgoing transfers"
+        )
+    elif flow == "outflows":
         activity_label = f"{filter_label} spending" if filter_label else "spending"
     elif flow == "inflows":
         activity_label = "incoming payments"
@@ -297,6 +324,8 @@ def render_transaction_analysis_summary(data: dict[str, Any]) -> str:
             headline = f"The average {activity_label} per booked transaction {period} was {'; '.join(amounts)} across {count} transactions."
         else:
             headline = f"Your {activity_label} {period} totalled {'; '.join(amounts)} across {count} booked transaction{'s' if count != 1 else ''}."
+        if transfer_only and merchant_query:
+            headline += " The match is based on the recorded transaction description; it does not independently verify the recipient."
 
     detail_lines = []
     if group_by != "none" and groups:
@@ -316,6 +345,17 @@ def render_transaction_analysis_summary(data: dict[str, Any]) -> str:
         if detail_lines:
             headline += "\nBreakdown:\n" + "\n".join(detail_lines)
 
+    if mode == "net_cash_flow":
+        if data.get("include_transfers") is True:
+            headline += (
+                " This result includes records categorized as TRANSFER; it may therefore "
+                "include movements between accounts rather than only external cash flow."
+            )
+        else:
+            headline += (
+                " Categorized TRANSFER records are excluded by default so recorded movements "
+                "between accounts are not counted as external cash flow."
+            )
     if mode == "recurring_inflows":
         recurring = [
             item

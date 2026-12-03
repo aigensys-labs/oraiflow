@@ -156,3 +156,23 @@ def test_marking_pending_ack_does_not_regress_a_concurrently_open_reservation():
     assert latest["status"] == "open"
     assert latest["pending_ack_emitted"] is False
     clear_transfer_replay_store()
+
+
+def test_active_draft_reservations_are_isolated_by_conversation_thread():
+    clear_transfer_replay_store()
+    first = _workflow("trf-lucas", "act-lucas")
+    assert reserve_transfer_draft_request("thread-lucas", "turn-lucas", first)[0]
+
+    assert get_active_transfer_draft("thread-lucas")["workflow_id"] == "trf-lucas"
+    assert get_active_transfer_draft("thread-anna") is None
+    assert get_active_transfer_draft("") is None
+    clear_transfer_replay_store()
+
+
+def test_transfer_reservation_rejects_missing_conversation_identity():
+    import pytest
+
+    clear_transfer_replay_store()
+    with pytest.raises(ValueError, match="stable conversation thread ID"):
+        reserve_transfer_draft_request("", "turn-1", _workflow())
+    clear_transfer_replay_store()

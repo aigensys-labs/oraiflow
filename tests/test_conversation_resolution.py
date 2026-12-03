@@ -36,6 +36,8 @@ def test_shared_resolution_policy_is_configured_by_context_not_separate_algorith
         "binary_confirmation",
     ]
     assert profiles["contact_selection"].deterministic_strategies == ["exact_registered_selection"]
+    assert profiles["recent_result"].deterministic_strategies == []
+    assert "MODIFY_CONTEXT" in profiles["recent_result"].allowed_llm_actions
     assert policy.use_existing_interpretation_call is True
     assert policy.model_decisions_grant_authority is False
 
@@ -171,6 +173,44 @@ def test_model_context_projection_excludes_runtime_authority_and_execution_field
         "requested_outcome": "INFORMATION",
         "missing_fields": ["period"],
         "slots": {"merchant_query": "coffee"},
+    }
+    assert "capability_id" not in str(projected)
+    assert "tool_name" not in str(projected)
+    assert "must-not-be-exposed" not in str(projected)
+
+
+def test_recent_result_context_projects_only_the_approved_semantic_summary():
+    from shared.conversation_resolution import ContextResolutionResult, ConversationContextCandidate
+
+    candidate = ConversationContextCandidate(
+        context_id="recent-result-answer-1",
+        profile_id="recent_result",
+        context_type="active_topic",
+        owner_message_id="answer-1",
+        payload={
+            "intent_id": "TRANSACTION_ANALYSIS",
+            "previous_question": "How much did I spend on transit last week?",
+            "slots": {"period": "last_7_days", "flow": "outflows"},
+            "entities": {"category_query": "TRANSPORT"},
+            "result_outcome": "EMPTY",
+            "capability_id": "banking.transactions.analyze",
+            "tool_name": "analyze_customer_transactions",
+            "arguments": {"account_id": "must-not-be-exposed"},
+        },
+    )
+    result = ContextResolutionResult(
+        status="NEEDS_INTERPRETATION",
+        candidates=(candidate,),
+        profile_id="recent_result",
+    )
+    projected = context_candidate_payload(result)
+
+    assert projected[0]["payload"] == {
+        "intent_id": "TRANSACTION_ANALYSIS",
+        "previous_question": "How much did I spend on transit last week?",
+        "slots": {"period": "last_7_days", "flow": "outflows"},
+        "entities": {"category_query": "TRANSPORT"},
+        "result_outcome": "EMPTY",
     }
     assert "capability_id" not in str(projected)
     assert "tool_name" not in str(projected)

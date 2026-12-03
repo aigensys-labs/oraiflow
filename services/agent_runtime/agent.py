@@ -13,6 +13,7 @@ import uuid
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, StateGraph
 from copilotkit import CopilotKitState
@@ -134,8 +135,11 @@ from services.agent_runtime.task_interpretation import (
     missing_task_field_evidence,
     repair_registered_semantic_evidence,
     safe_customer_clarification,
+    semantic_concept_conflict_clarification,
     safe_canonical_read_assessment,
     safe_transaction_analysis_assessment,
+    safe_recent_transaction_analysis_assessment,
+    registered_semantic_input_match,
     rank_saved_contacts_for_context,
     safe_explicit_transfer_assessment,
     task_prompt_catalogue,
@@ -187,6 +191,7 @@ from shared.contracts.registry import (
     create_result_envelope,
     get_capability,
     get_registry,
+    match_transaction_category,
     parse_result_envelope,
     pydantic_model_for_schema,
     validate_application_context,
@@ -624,7 +629,10 @@ def canonical_intent_step(intent_id: str, state: ORAIState) -> AIMessage | None:
             if outcome == "EMPTY":
                 if intent_id == "LOAN_INFORMATION":
                     return AIMessage(
-                        content="I couldn't find a loan record in your ORAIflow profile. I can still explain principal, interest and APR generally, but I won't invent loan terms or repayment dates."
+                        content=(
+                            "I couldn't find a loan record in your ORAIflow profile, "
+                            "so I can't provide a recorded balance or upcoming instalment date."
+                        ),
                     )
                 return AIMessage(
                     content="No matching information was found in the records available to ORAIflow."
@@ -2322,25 +2330,19 @@ def _academy_personal_data_response_step(state: ORAIState) -> AIMessage | None:
         data = result.get("data")
         if result.get("outcome") == "EMPTY" or not data:
             return AIMessage(
-                content="I couldn't find an illustrative loan record in your ORAIflow profile. I can still explain principal, interest and APR generally, but I won't invent loan terms or instalment dates."
+                content=(
+                    "I couldn't find a loan record in your ORAIflow profile, "
+                    "so I can't provide a recorded balance or upcoming instalment date."
+                ),
             )
         if result.get("outcome") != "SUCCESS" or not isinstance(data, dict):
             return AIMessage(
                 content="The loan information was incomplete, so I won't present it as a complete repayment schedule. Please review Loans or try again."
             )
-        answer = render_loan_schedule_explanation(data, current_text)
-        follow_up = academy_follow_up_for_request(
-            current_text,
-            topic_ids=["LOAN_REPAYMENTS_AND_APR"],
-        )
-        offer = academy_follow_up_offer(follow_up)
-        if offer:
-            answer = f"{answer}\n\n{offer}"
-        return _academy_response_message(
-            current_text,
-            answer,
-            topic_ids=["LOAN_REPAYMENTS_AND_APR"],
-        )
+        # Loan-information is a factual read contract. Return the schedule or
+        # terms supported by the validated result without wrapping it in an
+        # unrelated Academy lesson or an unsolicited follow-up offer.
+        return AIMessage(content=render_loan_schedule_explanation(data, current_text))
 
     if intent_id == "FINANCIAL_HEALTH_EXPLANATION":
         data = result.get("data")
@@ -2361,29 +2363,64 @@ def _academy_personal_data_route(state: ORAIState) -> AIMessage | None:
     return _academy_personal_data_response_step(state)
 
 
+def _with_runtime_thread_id(
+    state: ORAIState,
+    config: RunnableConfig | None,
+) -> ORAIState:
+    """Attach the server-resolved AG-UI conversation ID to graph-local state.
+
+    AG-UI carries ``thread_id`` in its run envelope and LangGraph exposes it to
+    nodes through ``RunnableConfig.configurable``. It is not a message field and
+    must not be inferred from a process-wide default or confused with a turn ID.
+    """
+    scoped_state = dict(state)
+    configurable = config.get("configurable", {}) if isinstance(config, dict) else {}
+    runtime_thread_id = (
+        configurable.get("thread_id") or configurable.get("threadId")
+        if isinstance(configurable, dict)
+        else None
+    )
+    if runtime_thread_id:
+        scoped_state["thread_id"] = str(runtime_thread_id).strip()
+    return scoped_state
+
+
 def _transfer_replay_scope(
     state: ORAIState,
     turn_id: str | None,
 ) -> tuple[str, str]:
-    """Resolve the stable conversation/turn key used by the draft idempotency ledger."""
+    """Resolve an isolated conversation key and stable customer-turn key.
+
+    The AG-UI thread ID is authoritative. Direct graph callers without config
+    may fall back to the first stable customer message ID in the transcript.
+    There is deliberately no shared ``__default__`` scope: missing thread
+    identity must never make one customer's open draft block another customer.
+    """
     messages = list(state.get("messages", []))
     thread_id = str(
-        state.get("thread_id")
-        or state.get("threadId")
-        or state.get("conversation_id")
-        or "__default__"
-    )
-    latest_human = next(
-        (item for item in reversed(messages) if message_type(item) == "human"),
-        None,
-    )
+        state.get("thread_id") or state.get("threadId") or state.get("conversation_id") or ""
+    ).strip()
+    human_messages = [item for item in messages if message_type(item) == "human"]
+    latest_human = human_messages[-1] if human_messages else None
+    if not thread_id and human_messages:
+        root_message_id = str(message_value(human_messages[0], "id", "") or "").strip()
+        if root_message_id:
+            thread_id = f"conversation:{root_message_id}"
     resolved_turn_id = str(turn_id or message_value(latest_human, "id", "") or "").strip()
     if not resolved_turn_id and latest_human is not None:
-        # transfer_workflow_id itself can fall back to position+content; use
-        # that deterministic identity as the final store key if transport IDs
-        # are unavailable.
+        # A workflow hash is a last-resort turn key only; it is not a
+        # substitute for a conversation identity used by the active-draft lock.
         resolved_turn_id = transfer_workflow_id(messages, thread_id)
     return thread_id, resolved_turn_id
+
+
+def _transfer_blocked_message(content: str, turn_id: str | None) -> AIMessage:
+    """Return a new-turn admission response, not a receipt for an older action."""
+    message_identity = str(turn_id or uuid.uuid4().hex).strip()[:160]
+    return AIMessage(
+        content=content,
+        id=f"oraiflow-transfer-blocked:{message_identity}",
+    )
 
 
 def _reconcile_transfer_replay_record(
@@ -2470,6 +2507,7 @@ def _transfer_replay_response(
     messages: list[Any],
     *,
     block_new_request: bool = False,
+    blocked_turn_id: str | None = None,
 ) -> AIMessage:
     """Create a deterministic pending/terminal response without model re-entry."""
     record = _reconcile_transfer_replay_record(record, context, messages)
@@ -2479,7 +2517,6 @@ def _transfer_replay_response(
     workflow_id = str(record.get("workflow_id") or workflow.get("workflow_id") or "")
 
     if block_new_request and status in {"pending", "open"}:
-        receipt_status = "draft_opened" if status == "open" else "draft_pending"
         text = (
             "An editable transfer draft is already open in this conversation. "
             "Close it before preparing another. Nothing has been previewed, approved or submitted."
@@ -2490,15 +2527,10 @@ def _transfer_replay_response(
                 "No payment has been submitted."
             )
         )
-        return _frontend_action_ack_message(
-            text,
-            {
-                "capability_id": "frontend.transfer.prepare_draft",
-                "workflow_id": workflow_id,
-                "action_id": action_id,
-                "status": receipt_status,
-            },
-        )
+        # This response blocks a *different, new customer request*. It is not
+        # the receipt for the older draft action. Reusing the old action ID here
+        # made CopilotKit deduplicate subsequent blocked turns and appear silent.
+        return _transfer_blocked_message(text, blocked_turn_id)
 
     if status == "pending":
         # Persist that this exact reservation has already produced a pending
@@ -2630,6 +2662,17 @@ def _prepare_transfer_draft_action(
             "The saved recipient’s account currency does not match the transfer currency. No draft was opened.",
             workflow,
         )
+    replay_state = state or {"messages": [], "thread_id": ""}
+    thread_key, turn_key = _transfer_replay_scope(replay_state, turn_id)
+    if not thread_key or not turn_key:
+        rejected = dict(workflow)
+        rejected["stage"] = "DRAFT_REJECTED"
+        return _workflow_message(
+            "I couldn't establish a stable conversation identity for this transfer. "
+            "No draft was opened. Please retry the request.",
+            rejected,
+        )
+
     marked = mark_draft_requested(workflow)
     arguments = {
         "beneficiary": str(contact.get("full_name", "")),
@@ -2662,8 +2705,6 @@ def _prepare_transfer_draft_action(
         ],
     )
     with_workflow(message, marked)
-    replay_state = state or {"messages": [], "thread_id": "__default__"}
-    thread_key, turn_key = _transfer_replay_scope(replay_state, turn_id)
     reserved, existing = reserve_transfer_draft_request(thread_key, turn_key, marked)
     if not reserved:
         logger.warning(
@@ -2680,6 +2721,7 @@ def _prepare_transfer_draft_action(
             block_new_request=(
                 str(existing.get("workflow_id", "")) != str(marked.get("workflow_id", ""))
             ),
+            blocked_turn_id=turn_key,
         )
     logger.info(
         "transfer_draft_action_reserved trace_id=%s turn_id=%s workflow_id=%s action_id=%s",
@@ -2727,6 +2769,16 @@ def _start_explicit_transfer_workflow(
     workflow = build_explicit_transfer_workflow(text, context, workflow_id=request_workflow_id)
     if not workflow:
         return None
+    if not thread_id:
+        logger.error(
+            "transfer_start_rejected trace_id=%s reason=CONVERSATION_ID_MISSING",
+            current_trace_id(),
+        )
+        return _transfer_blocked_message(
+            "I couldn't establish a stable conversation identity for this transfer. "
+            "No draft was opened. Please retry the request.",
+            replay_turn_id,
+        )
 
     active_record = get_active_transfer_draft(thread_id)
     if active_record is not None:
@@ -2747,6 +2799,7 @@ def _start_explicit_transfer_workflow(
                 context,
                 messages,
                 block_new_request=True,
+                blocked_turn_id=replay_turn_id,
             )
 
     existing_record = latest_transfer_workflow_record(
@@ -2841,10 +2894,11 @@ def _start_explicit_transfer_workflow(
         # Active clarification stages continue through the existing owner; do
         # not repeat contact discovery simply because the same request replays.
         return None
-    # Browser context is an idempotency receipt, not permission to execute a
-    # transfer. Only one editable draft can be open in this workspace at a time.
-    # This broader guard also protects against a malformed AG-UI replay that
-    # reconstructs the same visible request with a new message/workflow ID.
+    # Browser state alone is not an admission lock: UI context can be stale or
+    # survive a runtime restart. Trust it only when its workflow/action pair
+    # can be correlated to an earlier runtime-owned transfer in this same
+    # conversation. The replay ledger above remains the primary active-draft
+    # authority; this transcript correlation is the restart-recovery path.
     active_draft = context.get("transfer_draft_state")
     if isinstance(active_draft, dict) and str(active_draft.get("status", "")).casefold() == "open":
         active_workflow_id = str(active_draft.get("workflow_id", ""))
@@ -2857,21 +2911,33 @@ def _start_explicit_transfer_workflow(
                 or active_action_id != workflow.get("action_id")
             )
         ):
-            logger.info(
-                "transfer_workflow_replay_suppressed trace_id=%s workflow_id=%s active_workflow_id=%s status=another_draft_open",
-                current_trace_id(),
-                workflow.get("workflow_id"),
-                active_workflow_id,
+            active_owner_record = latest_transfer_workflow_record(
+                messages,
+                workflow_id=active_workflow_id,
             )
-            receipt = {
-                "capability_id": "frontend.transfer.prepare_draft",
-                "workflow_id": active_workflow_id,
-                "action_id": active_action_id,
-                "status": "draft_opened",
-            }
-            return _frontend_action_ack_message(
-                "An editable transfer draft is already open. Close it before preparing another transfer draft.",
-                receipt,
+            active_owner = active_owner_record[0] if active_owner_record else None
+            owner_matches = (
+                isinstance(active_owner, dict)
+                and str(active_owner.get("action_id", "")) == active_action_id
+                and str(active_owner.get("stage", "")) in {"DRAFT_REQUESTED", "DRAFT_OPENED"}
+            )
+            if owner_matches:
+                logger.info(
+                    "transfer_workflow_replay_suppressed trace_id=%s workflow_id=%s active_workflow_id=%s status=correlated_draft_open",
+                    current_trace_id(),
+                    workflow.get("workflow_id"),
+                    active_workflow_id,
+                )
+                return _transfer_blocked_message(
+                    "An editable transfer draft from an earlier request in this conversation is still open. "
+                    "Close it before preparing another transfer draft.",
+                    replay_turn_id,
+                )
+            logger.warning(
+                "transfer_ui_context_ignored trace_id=%s reason=UNMATCHED_DRAFT_OWNER workflow_id_present=%s action_id_present=%s",
+                current_trace_id(),
+                bool(active_workflow_id),
+                bool(active_action_id),
             )
 
     # If this exact customer message is replayed after its draft was
@@ -3119,7 +3185,17 @@ def _handle_transfer_workflow(
     # when a checkpoint retained the task but the process-local ledger did not.
     # The action identity is deterministic for this turn, so rebuilding the
     # reservation is safe and closes the replay gap before any model call.
-    if stage == "DRAFT_REQUESTED" and replay_turn_id:
+    if stage == "DRAFT_REQUESTED" and (not thread_id or not replay_turn_id):
+        logger.error(
+            "transfer_workflow_rejected trace_id=%s reason=REPLAY_OWNER_IDENTITY_MISSING",
+            current_trace_id(),
+        )
+        return _transfer_blocked_message(
+            "I couldn't verify the ownership of this transfer draft request. "
+            "No new draft action was issued. Please start a fresh request.",
+            replay_turn_id,
+        )
+    if stage == "DRAFT_REQUESTED":
         reserved, owner = reserve_transfer_draft_request(
             thread_id,
             replay_turn_id,
@@ -3141,6 +3217,7 @@ def _handle_transfer_workflow(
                 context,
                 list(messages),
                 block_new_request=True,
+                blocked_turn_id=replay_turn_id,
             )
         if reserved:
             logger.warning(
@@ -3545,31 +3622,257 @@ def _attach_task_plan(
 
 
 def _conversation_excerpt(messages: list[Any] | tuple[Any, ...]) -> str:
-    """Build a bounded role-labelled conversation excerpt with stable message IDs."""
+    """Build a bounded excerpt from recent customer-visible turn pairs.
+
+    Protocol/tool messages are not conversational turns. Counting them toward
+    the history limit allowed a tool-heavy completed turn to evict the original
+    customer question before the next follow-up was interpreted.
+    """
     lines: list[str] = []
     items = list(messages or [])
     latest_user_index = max(
         (index for index, item in enumerate(items) if message_type(item) == "human"),
         default=-1,
     )
-    prior_messages = (
-        items[max(0, latest_user_index - 13) : latest_user_index]
-        if latest_user_index >= 0
-        else items[-14:]
-    )
+    prior_messages = items[:latest_user_index] if latest_user_index >= 0 else items
+    conversational_messages = []
     for message in prior_messages:
         role = message_type(message)
         if role not in {"human", "ai"}:
+            continue
+        if role == "ai" and message_value(message, "tool_calls", None):
             continue
         content = message_value(message, "content", "")
         if isinstance(content, list):
             content = message_content_to_text(content)
         content = str(content or "").strip()
-        if not content or message_value(message, "tool_calls", None):
+        if not content:
             continue
         message_id = str(message_value(message, "id", "") or "")
-        lines.append(f"{role.upper()} id={message_id}: {content[:1200]}")
+        conversational_messages.append(f"{role.upper()} id={message_id}: {content[:1200]}")
+    # Keep several actual customer/assistant exchanges, independent of how
+    # many tool messages or streamed protocol events occurred between them.
+    lines.extend(conversational_messages[-8:])
     return "\n".join(lines)[-8000:]
+
+
+def _recent_resolved_transaction_context(
+    messages: list[Any] | tuple[Any, ...],
+) -> dict[str, Any] | None:
+    """Return semantic context for the immediately preceding completed analysis.
+
+    This is interpretation context only. A successful/empty/partial result
+    must validate against OCCF before the context is exposed; no previous tool
+    call, capability permission, executable argument or result payload is
+    carried forward. The next turn always plans a fresh read.
+    """
+    items = list(messages or [])
+    human_indices = [index for index, item in enumerate(items) if message_type(item) == "human"]
+    if len(human_indices) < 2:
+        return None
+    current_user_index, previous_user_index = human_indices[-1], human_indices[-2]
+    previous_turn = items[previous_user_index + 1 : current_user_index]
+    previous_question = message_value(items[previous_user_index], "content", "")
+    if isinstance(previous_question, list):
+        previous_question = message_content_to_text(previous_question)
+    previous_question = str(previous_question or "").strip()
+    if not previous_question:
+        return None
+
+    owner = next(
+        (
+            item
+            for item in reversed(previous_turn)
+            if message_type(item) == "ai"
+            and isinstance(message_metadata(item).get("oraiflow_task_plan"), dict)
+        ),
+        None,
+    )
+    if owner is None:
+        return None
+    task_plan = message_metadata(owner).get("oraiflow_task_plan") or {}
+    records = task_plan.get("tasks", [])
+    if not isinstance(records, list):
+        return None
+    analysis_records = [
+        item
+        for item in records
+        if isinstance(item, dict)
+        and item.get("intent_id") == "TRANSACTION_ANALYSIS"
+        and item.get("capability_id") == "banking.transactions.analyze"
+        and item.get("status_hint") not in {"CLARIFICATION_REQUIRED", "REJECTED"}
+    ]
+    # The most recent turn must have been one unambiguous analytics task.
+    # A mixed-task turn is not safe to use as an inherited scope.
+    if len(records) != 1 or len(analysis_records) != 1:
+        return None
+
+    registered = capability_by_name("analyze_customer_transactions", kind="mcp")
+    if not registered or registered[0] != "banking.transactions.analyze":
+        return None
+    capability_id, contract = registered
+    tool_name = str(contract.get("name") or "analyze_customer_transactions")
+    raw_call_ids = analysis_records[0].get("tool_call_ids") or []
+    planned_call_ids = (
+        {str(value) for value in raw_call_ids if value}
+        if isinstance(raw_call_ids, (list, tuple))
+        else set()
+    )
+    # A same-name tool result is not sufficient proof that it belongs to this
+    # task. Require the exact call correlation recorded in the runtime plan.
+    if not planned_call_ids:
+        return None
+    validated_envelope = None
+    for message in reversed(previous_turn):
+        if message_type(message) != "tool" or message_value(message, "name", "") != tool_name:
+            continue
+        message_call_id = str(message_value(message, "tool_call_id", "") or "")
+        if message_call_id not in planned_call_ids:
+            continue
+        raw = message_value(message, "content", "")
+        try:
+            candidate = json.loads(raw) if isinstance(raw, (str, bytes, bytearray)) else raw
+            validate_result_envelope(capability_id, candidate)
+        except (TypeError, ValueError, ContractViolation):
+            continue
+        if isinstance(candidate, dict) and candidate.get("outcome") in {
+            "SUCCESS",
+            "EMPTY",
+            "PARTIAL",
+        }:
+            validated_envelope = candidate
+            break
+    if validated_envelope is None:
+        return None
+
+    record = analysis_records[0]
+    data = validated_envelope.get("data")
+    if not isinstance(data, dict):
+        return None
+    # Prefer the validated semantic frame produced by the planner. In a chain
+    # such as "spend on transport" -> "and coffee?" -> "and grocery?", the
+    # immediately preceding customer message contains only the latest delta;
+    # reparsing it would lose the original measure, direction and period.
+    # The plan's field-level quotations were validated against customer-authored
+    # sources before execution, and are re-checked against prior human messages
+    # here before being projected as interpretation-only context.
+    transaction_plan = (
+        get_registry().get("intents", {}).get("TRANSACTION_ANALYSIS", {}).get("execution_plan", {})
+    )
+    semantic_specs = (
+        transaction_plan.get("semantic_inputs", {}) if isinstance(transaction_plan, dict) else {}
+    )
+    stored_semantic_evidence = record.get("semantic_evidence", [])
+    stored_semantic_evidence = (
+        stored_semantic_evidence[:40] if isinstance(stored_semantic_evidence, (list, tuple)) else []
+    )
+    prior_customer_texts = []
+    for message in items[:current_user_index]:
+        if message_type(message) != "human":
+            continue
+        content = message_value(message, "content", "")
+        if isinstance(content, list):
+            content = message_content_to_text(content)
+        if isinstance(content, str) and content.strip():
+            prior_customer_texts.append(" ".join(content.casefold().split()))
+
+    def customer_quote_for(field_name: str) -> str | None:
+        for item in stored_semantic_evidence:
+            if not isinstance(item, dict) or item.get("field") != field_name:
+                continue
+            if item.get("source") not in {"current_turn", "conversation"}:
+                continue
+            quote = str(item.get("quote") or "").strip()
+            normalized_quote = " ".join(quote.casefold().split())
+            if normalized_quote and any(normalized_quote in text for text in prior_customer_texts):
+                return quote[:500]
+        return None
+
+    slots: dict[str, str] = {}
+    semantic_evidence: dict[str, str] = {}
+    recorded_slots = record.get("semantic_slots", {})
+    recorded_slots = recorded_slots if isinstance(recorded_slots, dict) else {}
+    for key, spec in semantic_specs.items() if isinstance(semantic_specs, dict) else []:
+        if not isinstance(spec, dict):
+            continue
+        allowed_values = spec.get("allowed_values", [])
+        recorded_value = recorded_slots.get(key)
+        recorded_quote = customer_quote_for(str(key))
+        if (
+            isinstance(recorded_value, (str, int, bool))
+            and str(recorded_value) in allowed_values
+            and recorded_quote
+        ):
+            slots[str(key)] = str(recorded_value)
+            semantic_evidence[str(key)] = recorded_quote
+            continue
+
+        # Backward compatibility for historical plan records that predate the
+        # field-level semantic evidence projection. Only a value independently
+        # recoverable from the immediately preceding customer question is kept.
+        match = registered_semantic_input_match(
+            spec,
+            previous_question,
+            intent_id="TRANSACTION_ANALYSIS",
+            field_name=str(key),
+        )
+        if match is not None and match[0] in allowed_values:
+            slots[str(key)] = str(match[0])
+            semantic_evidence[str(key)] = str(match[1])[:500]
+
+    entities: dict[str, str] = {}
+    recorded_entities = record.get("semantic_entities", {})
+    recorded_entities = recorded_entities if isinstance(recorded_entities, dict) else {}
+    for field_name in ("merchant_query", "category_query"):
+        recorded_value = recorded_entities.get(field_name)
+        recorded_quote = customer_quote_for(field_name)
+        if isinstance(recorded_value, str) and recorded_value.strip() and recorded_quote:
+            entities[field_name] = recorded_value[:100]
+            semantic_evidence[field_name] = recorded_quote
+
+    category_value = str(data.get("category_query") or "").strip().upper()
+    if category_value and category_value != "TRANSFER" and "category_query" not in entities:
+        category_match = match_transaction_category(previous_question)
+        if category_match is not None and category_match[0] == category_value:
+            entities["category_query"] = category_value
+            semantic_evidence["category_query"] = category_match[1][:500]
+    merchant_value = str(data.get("merchant_query") or "").strip()
+    if (
+        merchant_value
+        and "merchant_query" not in entities
+        and re.search(
+            r"(?<![A-Za-z0-9])" + re.escape(merchant_value) + r"(?![A-Za-z0-9])",
+            previous_question,
+            re.IGNORECASE,
+        )
+    ):
+        entities["merchant_query"] = merchant_value[:100]
+        semantic_evidence["merchant_query"] = merchant_value[:500]
+
+    owner_id = str(message_value(owner, "id", "") or "")
+    question_id = str(message_value(items[previous_user_index], "id", "") or "")
+    stable_owner_id = owner_id or question_id or f"turn-{previous_user_index}"
+    validated_outcome = str(validated_envelope.get("outcome", ""))
+    result_outcome = (
+        "EMPTY"
+        if validated_outcome == "SUCCESS" and data.get("transaction_count") == 0
+        else validated_outcome
+    )
+    return {
+        "context_id": f"recent-result-{stable_owner_id}"[:160],
+        "profile_id": "recent_result",
+        "context_type": "active_topic",
+        "owner_message_id": (owner_id or question_id or f"turn-{previous_user_index}")[:160],
+        "status": "ACTIVE",
+        "payload": {
+            "intent_id": "TRANSACTION_ANALYSIS",
+            "previous_question": previous_question[:1000],
+            "slots": slots,
+            "entities": entities,
+            "semantic_evidence": semantic_evidence,
+            "result_outcome": result_outcome,
+        },
+    }
 
 
 def _validated_turn_results(messages: list[Any] | tuple[Any, ...]) -> list[dict[str, Any]]:
@@ -3915,6 +4218,12 @@ def _pending_conversation_contexts(
                 "payload": dict(task),
             }
         )
+    # A completed read is not pending execution. Retain one bounded semantic
+    # reference only when no live interaction owns the next reply.
+    if not contexts:
+        recent_result = _recent_resolved_transaction_context(items)
+        if recent_result is not None:
+            contexts.append(recent_result)
     # Multiple contexts remain visible to the interpreter; the engine will
     # abstain from a deterministic choice when more than one profile competes.
     return contexts[:5]
@@ -3946,7 +4255,7 @@ def _resolve_interpreted_conversation_context(
     )
     profile_id = str(context.get("profile_id", "")) if context else ""
     logger.info(
-        "conversation_context_resolved trace_id=%s profile=%s action=%s context_id=%s path=llm_validated",
+        "conversation_context_resolved trace_id=%s profile=%s action=%s context_id=%s path=runtime_validated",
         current_trace_id(),
         profile_id or "none",
         decision.action,
@@ -4067,6 +4376,52 @@ def _resolve_interpreted_conversation_context(
             )
             return message, assessment
         # NEW_REQUEST / CHANGE_TOPIC deliberately proceed to normal planning.
+        return None, assessment
+
+    if profile_id == "recent_result" and context is not None:
+        # A completed read contributes interpretation context only. A
+        # continuation must produce a fresh transaction-analysis task; the
+        # previous task, receipt and result are never resumed or reused.
+        if decision.action in {"CONTINUE_CONTEXT", "MODIFY_CONTEXT"}:
+            has_fresh_analysis = any(
+                task.intent_id == "TRANSACTION_ANALYSIS" for task in assessment.tasks
+            )
+            if has_fresh_analysis:
+                return None, assessment
+            if not assessment.tasks:
+                return (
+                    AIMessage(
+                        content=(
+                            assessment.clarification_message
+                            or (
+                                "I can continue that transaction analysis. Which part would you like to "
+                                "change: the category or merchant, the time period, or the type of result?"
+                            )
+                        )
+                    ),
+                    assessment,
+                )
+            logger.info(
+                "conversation_context_fresh_task_mismatch trace_id=%s profile=recent_result "
+                "action=%s",
+                current_trace_id(),
+                decision.action,
+            )
+            return None, assessment.model_copy(update={"conversation_resolution": None})
+        if decision.action == "ASK_CLARIFICATION" and not assessment.tasks:
+            return (
+                AIMessage(
+                    content=(
+                        assessment.clarification_message
+                        or (
+                            "Would you like to keep the previous spending or income analysis and change "
+                            "its filters, or ask a different question?"
+                        )
+                    )
+                ),
+                assessment,
+            )
+        # NEW_REQUEST / CHANGE_TOPIC deliberately proceed to normal task planning.
         return None, assessment
 
     if profile_id == "pending_task":
@@ -4315,7 +4670,7 @@ def _response_composition_prompt(
         "If data is absent, state what "
         "could not be verified and ask one targeted follow-up. Never claim a transfer was submitted, "
         "approved or paid merely because a draft was prepared. Never expose internal IDs, schemas or traces.\n\n"
-        "For transaction-analysis results, report amounts separately for each currency. Interpret sum_minor and average_minor using that currency's minor units; never combine currencies or perform an unregistered FX conversion. The flow field determines whether amounts are incoming credits, positive-magnitude outflows, or signed net movement. A merchant group is based on the recorded transaction description, not a verified normalized merchant identity. Records categorized as TRANSFER are excluded unless include_transfers is true; do not claim all own-account transfers are identified. In recurring_inflows mode, potentially_recurring is only a screening signal based on repeated observations; it does not prove salary, employment or payer identity. If the history is insufficient, say so. If truncated is true, describe the result as partial. A successful query with transaction_count=0 means no matching records were found for the stated filter and period.\n\n"
+        "For transaction-analysis results, report amounts separately for each currency. Interpret sum_minor and average_minor using that currency's minor units; never combine currencies or perform an unregistered FX conversion. The flow field determines whether amounts are incoming credits, positive-magnitude outflows, or signed net movement. In net_cash_flow mode, explain that the signed result excludes records categorized as TRANSFER by default; this prevents categorized internal account movements from distorting consolidated cash flow, but cannot identify uncategorized or misclassified movements. A merchant group is based on the recorded transaction description, not a verified normalized merchant identity. Records categorized as TRANSFER are excluded unless include_transfers is true; do not claim all own-account transfers are identified. In recurring_inflows mode, potentially_recurring is only a screening signal based on repeated observations; it does not prove salary, employment or payer identity. If the history is insufficient, say so. If truncated is true, describe the result as partial. A successful query with transaction_count=0 means no matching records were found for the stated filter and period; do not imply that no income exists outside the recorded history.\n\n"
         "For a successful read use classification IN_SCOPE. For an unresolved requirement use CLARIFICATION. "
         "For a general maintained financial-literacy explanation use EDUCATIONAL_GUIDANCE. Use OUT_OF_SCOPE "
         "only if the runtime task outcomes and registry context show no supported way to help.\n\n"
@@ -5037,6 +5392,7 @@ def build_graph(checkpointer=None):
                     "description": str(item.get("description", ""))[:360],
                     "match_kind": item.get("match_kind"),
                     "matched_phrase": item.get("matched_phrase"),
+                    "matched_concept_details": list(item.get("matched_concept_details", [])),
                     "matched_typo_token": item.get("matched_typo_token"),
                     "customer_language_examples": [
                         str(value)[:120] for value in (candidate_discovery.get("phrases") or [])[:3]
@@ -5075,18 +5431,70 @@ def build_graph(checkpointer=None):
                         "score": 1200,
                     },
                 )
-        registered_transaction_assessment = safe_transaction_analysis_assessment(
+        for candidate in context_resolution.candidates:
+            if candidate.profile_id != "recent_result":
+                continue
+            prior_intent = str(candidate.payload.get("intent_id") or "")
+            if prior_intent and not any(
+                item.get("intent_id") == prior_intent for item in candidate_hints
+            ):
+                prior_definition = registry.get("intents", {}).get(prior_intent, {})
+                candidate_hints.insert(
+                    0,
+                    {
+                        "intent_id": prior_intent,
+                        "description": str(prior_definition.get("description", ""))[:240],
+                        "match_kind": "recent_result_continuation",
+                        "matched_phrase": None,
+                        "score": 1200,
+                    },
+                )
+        conflict_clarification = semantic_concept_conflict_clarification(
             current_text,
-            discovered_candidates,
             registry,
         )
+        if conflict_clarification is not None:
+            logger.info(
+                "agent_semantic_conflict_clarification trace_id=%s intent=TRANSACTION_ANALYSIS field=flow",
+                current_trace_id(),
+            )
+            return emit(AIMessage(content=conflict_clarification))
+
+        recent_result_candidates = [
+            item for item in context_resolution.candidates if item.profile_id == "recent_result"
+        ]
+        registered_transaction_assessment = None
+        if len(recent_result_candidates) == 1:
+            # Resolve exact registered slot/entity deltas against the completed
+            # result before invoking the model. This retains context for true
+            # fragments ("and coffee?") without making every subsequent
+            # transaction question pay the interpretation-model latency.
+            registered_transaction_assessment = safe_recent_transaction_analysis_assessment(
+                current_text,
+                recent_result_candidates[0],
+                discovered_candidates,
+                registry,
+            )
+        if registered_transaction_assessment is None:
+            # A fully specified standalone read remains eligible for the same
+            # canonical fast path even when an older completed result exists.
+            registered_transaction_assessment = safe_transaction_analysis_assessment(
+                current_text,
+                discovered_candidates,
+                registry,
+            )
         if registered_transaction_assessment is not None:
             assessment = registered_transaction_assessment
             assessment_status = {"code": "ASSESSMENT_REGISTERED_TRANSACTION_READ_FAST_PATH"}
             assessment_binding_mode = "registry_semantic_fast_path"
             logger.info(
-                "agent_interpretation_fast_path trace_id=%s intent=TRANSACTION_ANALYSIS candidate_kind=semantic_phrase",
+                "agent_interpretation_fast_path trace_id=%s intent=TRANSACTION_ANALYSIS source=%s",
                 current_trace_id(),
+                (
+                    "recent_result_context"
+                    if registered_transaction_assessment.conversation_resolution
+                    else "registry_semantic_phrase"
+                ),
             )
         else:
             assessment_prompt = build_assessment_prompt(
@@ -5542,11 +5950,17 @@ def build_graph(checkpointer=None):
                 registry=registry,
             )
             planned["requested_outcome"] = interpreted_task.requested_outcome
-            planned["semantic_slots"] = dict(interpreted_task.slots)
-            planned["semantic_entities"] = dict(interpreted_task.entities)
-            planned["semantic_evidence"] = [
-                item.model_dump(mode="json") for item in interpreted_task.evidence
-            ]
+            # The planner may recover and validate exact registry-owned values
+            # that the model omitted (for example flow/period from a semantic
+            # concept). Preserve those validated values for a future completed
+            # result context. For early clarification/rejection results, retain
+            # the original proposal only as diagnostic pending-task context.
+            planned.setdefault("semantic_slots", dict(interpreted_task.slots))
+            planned.setdefault("semantic_entities", dict(interpreted_task.entities))
+            planned.setdefault(
+                "semantic_evidence",
+                [item.model_dump(mode="json") for item in interpreted_task.evidence],
+            )
             planned_tasks.append(planned)
         policy_identity = decision_policy_identity()
         logger.info(
@@ -5971,8 +6385,9 @@ def build_graph(checkpointer=None):
             return {"messages": results}
         return await ToolNode(TOOLS).ainvoke(state)
 
-    async def safe_call_model(state: ORAIState) -> dict[str, Any]:
+    async def safe_call_model(state: ORAIState, config: RunnableConfig) -> dict[str, Any]:
         """Turn unexpected graph-node exceptions into an explicit terminal reply."""
+        state = _with_runtime_thread_id(state, config)
         try:
             return await call_model(state)
         except asyncio.CancelledError:

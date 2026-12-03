@@ -25,6 +25,21 @@ CONTACT_SEARCH_PENDING
 
 The workflow is attached to graph messages and recovered from conversation state on later turns. Existing amount, currency, recipient and account choices are retained during clarification. A new explicit transfer request can establish a new workflow.
 
+## Conversation ownership and replay protection
+
+Transfer-draft admission is scoped to the AG-UI conversation, not to a process-wide or shared default conversation. The AG-UI `thread_id` from the run configuration is the authoritative conversation identity and is attached to graph-local state at the Agent boundary. The demo adapter must preserve that field whenever it creates a local copy of graph state. It must not replace it with an empty value or a shared fallback.
+
+The process-local replay ledger has two related identities with different jobs:
+
+- The stable Agent Turn ID is the primary idempotency key. Re-entering the same customer message reuses its reservation even if adapter metadata is reconstructed or the thread field is re-keyed.
+- The conversation thread ID is stored with that reservation and owns the one-active-draft admission rule. A different turn in the same thread is blocked while a draft is pending/open; a different thread is not blocked by that reservation.
+
+For direct graph callers that do not supply a LangGraph thread ID, the runtime may derive an isolated conversation scope from the first stable customer-message ID in the transcript. It never uses a shared `__default__` conversation. If neither a thread ID nor a stable root message ID is available, a new transfer request fails closed with a customer-visible explanation; it does not open a draft.
+
+Browser `transfer_draft_state` is not an admission lock by itself. After a runtime restart, an open browser snapshot can corroborate an existing draft only when its exact workflow ID and action ID match a prior runtime-owned transfer in the same conversation transcript. An uncorrelated or stale snapshot is ignored. A block on a new customer turn receives a new customer-message ID and is not represented as a receipt for the earlier browser action.
+
+The replay ledger is process-local and the Docker Compose demo runs one Agent Runtime worker. This is adequate for the single-worker reference deployment; horizontal scaling or multiple Agent Runtime replicas require a shared durable idempotency store with atomic turn and conversation admission before deployment. The in-memory implementation must not be described as distributed locking.
+
 ## Recipient resolution
 
 The initial `search_contacts` capability is authenticated and customer-scoped. The runtime accepts only active returned candidates. A unique candidate can be resolved directly; multiple matches require selection from the exact set shown to the customer. Exact full-name, unique surname, bank, masked reference or ordinal choices may be used as bounded selection shortcuts. A reply that does not uniquely identify a displayed candidate is not forced into a selection.

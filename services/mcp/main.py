@@ -180,6 +180,7 @@ _TRANSACTION_ANALYSIS_PERIODS = {
     "last_60_days",
     "last_90_days",
     "last_365_days",
+    "last_calendar_year",
     "this_week",
     "this_month",
     "last_month",
@@ -203,7 +204,7 @@ def _transaction_analysis_period_bounds(
     The end timestamp is exclusive in SQL; returned end_date is inclusive for
     customer-facing evidence. The LLM never calculates calendar boundaries.
     """
-    zone_name = timezone_name or os.getenv("ORAI_BUSINESS_TIMEZONE", "UTC")
+    zone_name = timezone_name or os.getenv("ORAI_BUSINESS_TIMEZONE", "Europe/Prague")
     try:
         zone = ZoneInfo(zone_name)
     except ZoneInfoNotFoundError as exc:
@@ -244,6 +245,9 @@ def _transaction_analysis_period_bounds(
     elif period == "year_to_date":
         start_day = today.replace(month=1, day=1)
         end_day = today + timedelta(days=1)
+    elif period == "last_calendar_year":
+        start_day = today.replace(year=today.year - 1, month=1, day=1)
+        end_day = today.replace(month=1, day=1)
     else:
         raise ValueError("Unsupported transaction-analysis period")
 
@@ -320,6 +324,15 @@ def analyze_customer_transactions(
         effective_flow = "inflows"
         if group_by == "none":
             effective_group_by = "merchant"
+    elif analysis_mode == "net_cash_flow":
+        # A net cash-flow result is defined as signed all-direction movement.
+        # Reject a model/caller override that would turn it into a one-sided
+        # total while retaining the net_cash_flow label in the result.
+        if flow not in {None, "all"}:
+            return _rejected_tool_result(
+                "banking.transactions.analyze", "INCOMPATIBLE_ANALYSIS_FILTERS"
+            )
+        effective_flow = "all"
 
     try:
         start_at, end_at, start_date, end_date, timezone_name = _transaction_analysis_period_bounds(

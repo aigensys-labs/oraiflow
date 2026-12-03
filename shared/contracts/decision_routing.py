@@ -208,6 +208,7 @@ class DecisionRoutingPolicy(BaseModel):
             "navigation_confirmation",
             "contact_selection",
             "active_topic",
+            "recent_result",
         }
         if not required_profiles.issubset(set(profile_ids)):
             missing_profiles = sorted(required_profiles.difference(profile_ids))
@@ -229,6 +230,13 @@ class DecisionRoutingPolicy(BaseModel):
             "navigation_destination": {"destination_query", "workspace_options"},
             "contact_selection": set(),
             "active_topic": {"topic_id", "article_id"},
+            "recent_result": {
+                "intent_id",
+                "previous_question",
+                "slots",
+                "entities",
+                "result_outcome",
+            },
         }
         for profile in self.conversation_resolution.profiles:
             allowed_context = model_context_allowlists.get(profile.profile_id)

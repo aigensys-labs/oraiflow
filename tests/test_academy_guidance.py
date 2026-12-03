@@ -12,7 +12,9 @@ def test_personal_loan_schedule_academy_topic_requires_registered_loan_read():
     assert academy_personal_snapshot_intent(question) == "LOAN_INFORMATION"
 
 
-def test_loan_schedule_explanation_uses_verified_schedule_and_distinguishes_rate_from_apr():
+def test_loan_schedule_explanation_uses_verified_schedule_and_explicit_concepts():
+    from datetime import date
+
     result = {
         "loan_id": "loan-demo-001",
         "product_name": "Illustrative personal loan",
@@ -64,25 +66,25 @@ def test_loan_schedule_explanation_uses_verified_schedule_and_distinguishes_rate
         ],
     }
     answer = render_loan_schedule_explanation(
-        result, "Show my repayment schedule and explain each instalment"
+        result,
+        "Show my repayment schedule and explain each instalment",
+        today=date(2026, 12, 3),
     )
     assert "EUR 5,000.00 original" in answer
     assert "EUR 5,000.00 outstanding" in answer
-    assert "First illustrative instalments" in answer
+    assert "Upcoming scheduled instalments" in answer
     assert "EUR 195.00" in answer
     assert "EUR 28.73" in answer
-    assert "recorded annual rate is 6.90%, not APR" in answer
+    assert "recorded annual interest rate is 6.90%, not APR" in answer
     assert "Principal is the amount borrowed" in answer
     assert "Interest is the cost of borrowing" in answer
-    assert "First illustrative instalments:" in answer
-    assert "|" not in answer
-    assert "This schedule is illustrative" in answer
-    assert "\n\nThis schedule is illustrative" in answer
+    assert "23 December 2026" in answer
     assert "payment completion is not tracked" in answer
-    assert len(answer.split()) < 130
+    assert "First illustrative instalments" not in answer
+    assert len(answer.split()) < 150
 
 
-def test_loan_overview_stays_compact_unless_customer_explicitly_requests_schedule():
+def test_loan_overview_is_factual_without_unsolicited_apr_education():
     data = {
         "product_name": "Illustrative loan",
         "currency": "EUR",
@@ -106,18 +108,85 @@ def test_loan_overview_stays_compact_unless_customer_explicitly_requests_schedul
         ],
     }
     answer = render_loan_schedule_explanation(data, "What are my loan terms?")
-    assert len(answer.split()) < 110
-    assert "First illustrative instalments" not in answer
-    assert "no fee breakdown is recorded" in answer
-    assert "not APR" in answer
-    assert "Principal is the amount borrowed" in answer
+    assert len(answer.split()) < 100
+    assert "EUR 5,000.00 original principal" in answer
+    assert "EUR 4,200.00 outstanding" in answer
+    assert "EUR 223.73" in answer
+    assert "Upcoming scheduled instalments" not in answer
+    assert "Principal is the amount borrowed" not in answer
+    assert "APR expresses" not in answer
+    assert "payment completion is not tracked" in answer
     assert "|" not in answer
+
+
+def test_next_loan_installment_returns_the_earliest_future_schedule_row_only():
+    from datetime import date
+
+    data = {
+        "currency": "EUR",
+        "demo_only": True,
+        "payment_tracking": "NOT_TRACKED",
+        "installments": [
+            {"installment_number": 1, "due_date": "2026-11-23", "payment_minor": 22373},
+            {"installment_number": 2, "due_date": "2026-12-23", "payment_minor": 22400},
+            {"installment_number": 3, "due_date": "2027-01-23", "payment_minor": 22410},
+        ],
+    }
+    answer = render_loan_schedule_explanation(
+        data,
+        "When is the next installment?",
+        today=date(2026, 12, 3),
+    )
+    assert "Instalment 2 is scheduled for 23 December 2026: EUR 224.00" in answer
+    assert "23 November 2026" not in answer
+    assert "principal is" not in answer.casefold()
+    assert "apr" not in answer.casefold()
+    assert "payment completion is not tracked" in answer
+
+
+def test_misspelled_personal_loan_installment_still_resolves_to_loan_read():
+    from services.agent_runtime.academy import academy_direct_guidance_for_request
+    from services.agent_runtime.intent_contracts import classify_canonical_read_intent
+
+    question = "When is my next loan installement?"
+    assert academy_personal_snapshot_intent(question) == "LOAN_INFORMATION"
+    assert academy_direct_guidance_for_request(question) is None
+    assert classify_canonical_read_intent(question) is None  # typo stays on contextual read path
+
+
+def test_general_next_installment_read_preempts_general_loan_education():
+    from services.agent_runtime.academy import academy_direct_guidance_for_request
+    from services.agent_runtime.intent_contracts import classify_canonical_read_intent
+
+    question = "When is the next installment?"
+    assert classify_canonical_read_intent(question) == "LOAN_INFORMATION"
+    assert academy_direct_guidance_for_request(question) is None
+
+
+def test_loan_schedule_without_future_due_dates_does_not_infer_payment_status():
+    from datetime import date
+
+    data = {
+        "currency": "EUR",
+        "demo_only": True,
+        "payment_tracking": "NOT_TRACKED",
+        "installments": [
+            {"installment_number": 1, "due_date": "2026-11-23", "payment_minor": 22373},
+        ],
+    }
+    answer = render_loan_schedule_explanation(
+        data,
+        "When is my next repayment?",
+        today=date(2026, 12, 3),
+    )
+    assert "There is no future instalment date" in answer
+    assert "can't infer whether past instalments were paid" in answer
 
 
 def test_loan_schedule_explanation_does_not_invent_missing_loan_record():
     answer = render_loan_schedule_explanation({})
-    assert "couldn't find an illustrative loan record" in answer
-    assert "I won't invent loan terms" in answer
+    assert "couldn't find a loan record" in answer
+    assert "can't give you an instalment date or amount" in answer
 
 
 def test_general_monthly_cash_flow_request_uses_fast_registry_topic_guidance():

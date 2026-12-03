@@ -53,6 +53,39 @@ def test_demo_agui_graph_uses_the_canonical_transfer_workflow_owner():
 
     assert "_start_explicit_transfer_workflow(transfer_state, context)" in source
     assert "_handle_transfer_workflow(transfer_state, context)" in source
+    # Keep the LangGraph/AG-UI conversation owner through the demo adapter's
+    # local state copies. Dropping it causes unrelated threads to share a
+    # fallback transfer-reservation scope.
+    demo_builder = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "build_demo_agui_graph"
+    )
+    demo_respond = next(
+        node
+        for node in ast.walk(demo_builder)
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "respond"
+    )
+    local_transfer_state = next(
+        node
+        for node in ast.walk(demo_builder)
+        if isinstance(node, ast.Assign)
+        and any(
+            isinstance(target, ast.Name) and target.id == "transfer_state"
+            for target in node.targets
+        )
+    )
+    assert isinstance(local_transfer_state.value, ast.Dict)
+    assert any(
+        key is None and isinstance(value, ast.Name) and value.id == "state"
+        for key, value in zip(local_transfer_state.value.keys, local_transfer_state.value.values)
+    )
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "_with_runtime_thread_id"
+        for node in ast.walk(demo_respond)
+    )
     assert "resolve_contact_transfer_step" not in source
 
     # The demo adapter may execute only the two registered read operations
@@ -180,7 +213,8 @@ def test_active_draft_admission_guard_only_blocks_a_new_explicit_transfer():
     explicit_request = body.index("workflow = build_explicit_transfer_workflow")
     no_transfer_return = body.index("if not workflow:")
     active_draft_guard = body.index("active_record = get_active_transfer_draft")
-    assert explicit_request < no_transfer_return < active_draft_guard
+    missing_thread_guard = body.index("if not thread_id:")
+    assert explicit_request < no_transfer_return < missing_thread_guard < active_draft_guard
 
 
 def test_call_model_resumes_pending_transfer_before_navigation_and_semantic_interpretation():
@@ -193,6 +227,36 @@ def test_call_model_resumes_pending_transfer_before_navigation_and_semantic_inte
     transfer_resume = body.index("transfer_step = _handle_transfer_workflow")
     navigation_resume = body.index("navigation_step = _pending_navigation_message")
     assert explicit_start < transfer_resume < navigation_resume
+    safe_start = source.index(
+        "    async def safe_call_model(state: ORAIState, config: RunnableConfig)"
+    )
+    safe_end = source.find("\n    async def ", safe_start + 10)
+    safe_body = source[safe_start : safe_end if safe_end >= 0 else None]
+    assert "state = _with_runtime_thread_id(state, config)" in safe_body
+    assert "return await call_model(state)" in safe_body
+
+
+def test_transfer_replay_blocks_are_customer_messages_not_old_action_receipts():
+    tree = _module(AGENT_PATH)
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_transfer_replay_response"
+    )
+    block_branch = next(
+        node
+        for node in function.body
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.BoolOp)
+        and any(
+            isinstance(value, ast.Name) and value.id == "block_new_request"
+            for value in node.test.values
+        )
+    )
+    branch_source = ast.get_source_segment(AGENT_PATH.read_text(encoding="utf-8"), block_branch)
+    assert "_transfer_blocked_message" in branch_source
+    assert "_workflow_message" not in branch_source
+    assert "oraiflow_frontend_action_receipt" not in branch_source
 
 
 def test_runtime_owned_transfer_calls_keep_progress_as_protocol_not_customer_prose():
@@ -367,6 +431,11 @@ def test_demo_agui_reaches_browser_receipt_acknowledgement_before_final_replay_g
         'return {"messages": [_frontend_action_ack_message(reply, receipt)]}', tool_result
     )
     assert guard < tool_result < ack_return
+    graph_respond_start = source.index(
+        "async def respond(state: ORAIState, config: RunnableConfig):"
+    )
+    assert "state = _with_runtime_thread_id(state, config)" in source[graph_respond_start:]
+    assert "result = await _respond(state)" in source[graph_respond_start:]
     # The replay helper's unit contract deliberately excludes raw ToolMessages;
     # this block therefore runs on a new browser receipt and emits the final ack.
 
@@ -393,3 +462,19 @@ def test_transfer_frontend_action_registration_is_stable_across_lifecycle_update
     assert "transferActionRuntimeRef.current" in body
     assert "}, [])" in body
     assert "}, [accounts, contacts, transferDraftLifecycle])" not in body
+
+
+def test_transfer_workflow_documentation_matches_conversation_ownership_contract():
+    documentation = (ROOT / "docs" / "TRANSFER-WORKFLOW.md").read_text(encoding="utf-8")
+    required_contract_statements = (
+        "AG-UI `thread_id`",
+        "stable Agent Turn ID is the primary idempotency key",
+        "one-active-draft admission rule",
+        "isolated conversation scope",
+        "shared `__default__` conversation",
+        "exact workflow ID and action ID",
+        "process-local",
+        "shared durable idempotency store",
+    )
+    for statement in required_contract_statements:
+        assert statement in documentation, statement

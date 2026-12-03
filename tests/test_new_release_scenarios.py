@@ -62,6 +62,18 @@ def test_compose_passes_loan_demo_configuration_to_migration_environment():
         assert name in migration_environment
 
 
+def test_api_and_mcp_share_the_configured_business_timezone():
+    from pathlib import Path
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    compose = yaml.safe_load((root / "docker-compose.yml").read_text())
+    expected = "${ORAI_BUSINESS_TIMEZONE:-Europe/Prague}"
+
+    assert compose["services"]["api"]["environment"]["ORAI_BUSINESS_TIMEZONE"] == expected
+    assert compose["services"]["mcp"]["environment"]["ORAI_BUSINESS_TIMEZONE"] == expected
+
+
 def test_overview_replaces_account_health_with_loan_highlight_and_passes_loan_data():
     from pathlib import Path
 

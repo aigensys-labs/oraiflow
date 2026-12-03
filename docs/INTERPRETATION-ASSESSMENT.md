@@ -1,6 +1,6 @@
 # Interpretation Assessment — current protocol
 
-**OCCF registry:** `1.5.25`
+**OCCF registry:** `1.5.32`
 
 ## Purpose and authority boundary
 
@@ -33,7 +33,7 @@ The following remain runtime-owned and are not exposed as executable instruction
 - Customer/tenant identity and authorization context.
 - Frontend action IDs and Kernel operations.
 
-Lexical intent discovery (exact phrases, keywords, typo-tolerant matching and canonical deterministic routes) is a candidate/optimization mechanism. The full registered intent catalogue is still provided to the model in the model-backed path. Candidate matches do not prove intent and must not be treated as a supported-language whitelist.
+Lexical intent discovery (exact phrases, shared compositional semantic concepts, keywords, typo-tolerant matching and canonical deterministic routes) is a candidate/optimization mechanism. Shared concepts are defined once in OCCF and contribute advisory candidate slot evidence to both discovery and semantic evidence repair. Keyword-only hits remain weak hints and cannot qualify for deterministic financial reads. The full registered intent catalogue is still provided to the model in the model-backed path. Candidate matches do not prove intent and must not be treated as a supported-language whitelist.
 
 ## Contextual conversation decision
 
@@ -45,7 +45,9 @@ This field is not an execution instruction. The model cannot select capabilities
 
 The runtime validates registry membership, task shape, field declarations, evidence-source rules, confidence policy and supported semantic values. For a field already declared by OCCF, the planner also canonicalizes its location when the model places it in `slots` instead of `entities` (or the reverse); conflicting duplicate values are still rejected. The planner resolves contract-declared defaults only when the customer has not supplied a conflicting value, derives required fields from OCCF schemas and workflow rules, and compiles only through registered mappings. It then validates the final argument object against the capability schema.
 
-For registered transaction-analysis entities, a likely merchant spelling normalization is accepted only when the OCCF extractor captures the exact customer token and the normalized value is a single insertion, deletion or substitution away. The exact source token remains the evidence quote; arbitrary model replacements and multi-edit differences are rejected. Merchant/payer-filtered turns remain on the semantic path. A separate bounded read fast path applies only to one high-confidence exact transaction semantic candidate with no merchant/payer selector and still delegates to canonical OCCF validation and planning.
+For transaction analysis, concept recognition is shared across incoming activity, recurring-income screening, historical transfers and ordinary outgoing activity. `last year` maps to the previous complete calendar year (`last_calendar_year`); `past year`, `last 365 days` and `last 12 months` remain a rolling 365-day window. `FINANCIAL_NET_CASH_FLOW` is a personal historical read concept with `flow=all` and `analysis_mode=net_cash_flow`; general cash-flow explanations remain Academy education. If two concepts set incompatible values for a semantic field, the fast path abstains and the planner applies the same check after model interpretation, asking a focused clarification before execution. The planner must never execute a partial result selected from one side of a compound financial request. A `recent_result` context retains a validated multi-turn semantic frame only when every inherited field has source evidence traceable to prior customer-authored text; defaults, tool arguments and result payloads are not inherited as evidence.
+
+For transaction analysis, one high-confidence registered semantic phrase or shared semantic concept can use the deterministic read path when its semantic slots and category/merchant selector are unambiguous under the same OCCF contract. Canonical category aliases such as `transport`, `transportation` and `transit` resolve to the same category and therefore the same route; an exact registered merchant such as `coffee` can use that path too. An exact recipient phrase after an explicit historical-send request is only a literal description filter and never a contact identity assertion. Novel merchant/payer values, likely spelling corrections and ambiguous selectors remain on the contextual interpretation path. A completed transaction result does not disable a fully specified read fast path: exact standalone requests are handled independently, while recognized elliptical deltas can merge only explicitly evidenced prior scope into a fresh read task. All paths still delegate to canonical OCCF validation and planning.
 
 An LLM-proposed clarification is provisional. A read task may proceed when the registered contract supplies a safe default and all validation passes. Missing beneficiary, amount, currency, source-account or other consequential workflow requirements remain subject to their explicit workflow guards. Confidence is an interpretation-quality signal, never a financial authorization signal.
 

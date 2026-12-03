@@ -52,10 +52,10 @@ def _is_reserved_transfer_draft_snapshot_call(
     except (ContractViolation, TypeError, ValueError):
         return False
 
-    # The replay store's primary identity is Agent Turn ID. Its thread argument
-    # is intentionally not part of the key because AG-UI can reconstruct thread
-    # metadata differently on a continuation.
-    reservation = get_transfer_draft_request("__default__", turn_id)
+    # The replay store's primary identity is the globally stable Agent Turn ID.
+    # The empty argument is deliberately not a conversation fallback: active
+    # draft admission is always scoped separately by the real conversation ID.
+    reservation = get_transfer_draft_request("", turn_id)
     if not isinstance(reservation, dict) or reservation.get("status") != "pending":
         return False
     if (

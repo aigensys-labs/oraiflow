@@ -70,14 +70,16 @@ def get_transfer_draft_request(thread_id: str, turn_id: str) -> dict[str, Any] |
 
 def get_active_transfer_draft(thread_id: str) -> dict[str, Any] | None:
     """Return the most recent pending/open draft reservation in this thread."""
-    thread = str(thread_id or "__default__")
+    thread = str(thread_id or "").strip()
+    if not thread:
+        return None
     active = {"pending", "open"}
     with _LOCK:
         _prune(monotonic())
         for key in list(reversed(_RECORDS)):
             record = _RECORDS[key]
             if (
-                str(record.get("thread_id", "__default__")) == thread
+                str(record.get("thread_id", "")) == thread
                 and str(record.get("status", "")) in active
             ):
                 _RECORDS.move_to_end(key)
@@ -92,12 +94,15 @@ def reserve_transfer_draft_request(
 ) -> tuple[bool, dict[str, Any]]:
     """Atomically reserve one draft action; return the existing owner on replay.
 
-        Only one pending/open draft may exist per conversation thread. This closes
-    'the race between concurrent AG-UI continuations before a browser receipt is
+    Only one pending/open draft may exist per conversation thread. This closes
+    the race between concurrent AG-UI continuations before a browser receipt is
     returned, even when their serialized messages no longer contain the workflow
     metadata or parseable tool-call arguments.
     """
     key = _identity(thread_id, turn_id)
+    normalized_thread = str(thread_id or "").strip()
+    if not normalized_thread:
+        raise ValueError("A transfer draft reservation requires a stable conversation thread ID")
     if not key[1]:
         raise ValueError("A transfer draft reservation requires a stable turn ID")
     workflow_id = str(workflow.get("workflow_id", ""))
@@ -115,14 +120,14 @@ def reserve_transfer_draft_request(
 
         for other_key in list(reversed(_RECORDS)):
             other = _RECORDS[other_key]
-            if str(other.get("thread_id", "__default__")) == str(
-                thread_id or "__default__"
-            ) and str(other.get("status", "")) in {"pending", "open"}:
+            if str(other.get("thread_id", "")) == normalized_thread and str(
+                other.get("status", "")
+            ) in {"pending", "open"}:
                 _RECORDS.move_to_end(other_key)
                 return False, deepcopy(other)
 
         record = {
-            "thread_id": str(thread_id or "__default__"),
+            "thread_id": normalized_thread,
             "turn_id": key[1],
             "workflow": deepcopy(workflow),
             "workflow_id": workflow_id,
@@ -146,8 +151,11 @@ def update_transfer_draft_request(
     key = _identity(thread_id, turn_id)
     workflow_id = str(workflow.get("workflow_id", ""))
     action_id = str(workflow.get("action_id", ""))
-    if not key[1] or not workflow_id or not action_id:
-        raise ValueError("A transfer lifecycle update requires its turn/workflow/action identity")
+    normalized_thread = str(thread_id or "").strip()
+    if not normalized_thread or not key[1] or not workflow_id or not action_id:
+        raise ValueError(
+            "A transfer lifecycle update requires its thread/turn/workflow/action identity"
+        )
     normalized = str(status or "").casefold()
     if normalized not in {"pending", "open", "closed", "accepted", "rejected"}:
         raise ValueError("Unsupported transfer draft lifecycle status")
@@ -163,7 +171,7 @@ def update_transfer_draft_request(
         if existing is not None:
             pending_notice = bool(existing.get("pending_ack_emitted", False))
         record = {
-            "thread_id": str(thread_id or "__default__"),
+            "thread_id": normalized_thread,
             "turn_id": key[1],
             "workflow": deepcopy(workflow),
             "workflow_id": workflow_id,

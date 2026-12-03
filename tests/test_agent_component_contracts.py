@@ -17,7 +17,11 @@ from services.agent_runtime.agent import (
     _academy_personal_data_read_step,
     _academy_personal_data_response_step,
     _academy_personal_data_route,
+    _conversation_excerpt,
+    _pending_conversation_contexts,
     _pending_semantic_tasks,
+    _recent_resolved_transaction_context,
+    _resolve_interpreted_conversation_context,
 )
 from shared.contracts.registry import create_result_envelope, get_registry, parse_result_envelope
 from shared.financial_health import calculate_recorded_financial_health
@@ -753,7 +757,10 @@ def test_model_may_use_one_unique_currency_account_without_a_current_selection()
             }
         ],
     }
-    request = HumanMessage(content="Send 50 EUR to John Carter")
+    request = HumanMessage(
+        content="Send 50 EUR to John Carter",
+        id="unique-source-transfer-turn",
+    )
     messages = [request, _trusted_tool_message("search_contacts", [CONTACTS[0]], "source-search-2")]
 
     # The model still cannot execute the draft action directly. The runtime-owned
@@ -767,7 +774,11 @@ def test_model_may_use_one_unique_currency_account_without_a_current_selection()
         _start_explicit_transfer_workflow,
     )
 
-    started = _start_explicit_transfer_workflow({"messages": [request]}, context)
+    thread_id = "thread-unique-source-transfer"
+    started = _start_explicit_transfer_workflow(
+        {"messages": [request], "thread_id": thread_id},
+        context,
+    )
     assert started is not None
     assert started.tool_calls[0]["name"] == "search_contacts"
     contact_result = _trusted_tool_message(
@@ -775,6 +786,7 @@ def test_model_may_use_one_unique_currency_account_without_a_current_selection()
     )
     state = {
         "messages": [request, started, contact_result],
+        "thread_id": thread_id,
         "copilotkit": {
             "context": [
                 {
@@ -847,26 +859,218 @@ def test_explicit_transfer_replay_reuses_identity_and_never_issues_a_second_sear
     assert has_successful_frontend_ack_after_latest_user([request, replay])
 
 
-def test_new_transfer_is_blocked_while_another_editable_transfer_draft_is_open():
+def test_new_transfer_is_blocked_by_a_server_owned_open_draft():
     from services.agent_runtime.agent import _start_explicit_transfer_workflow
+    from services.agent_runtime.transfer_replay_store import (
+        reserve_transfer_draft_request,
+        update_transfer_draft_request,
+    )
 
-    context = _agent_test_context()
-    context["transfer_draft_state"] = {
+    workflow = {
         "workflow_id": "trf-existing-draft",
         "action_id": "act-existing-draft",
-        "status": "open",
+        "stage": "DRAFT_REQUESTED",
+        "amount": "75",
+        "currency": "EUR",
     }
+    assert reserve_transfer_draft_request("thread-lucas", "old-turn", workflow)[0]
+    opened = {**workflow, "stage": "DRAFT_OPENED", "last_action_status": "draft_opened"}
+    update_transfer_draft_request("thread-lucas", "old-turn", opened, "open")
+
     request = HumanMessage(
         content="send 75 EUR to Lucas from everyday",
         id="agui-user-message-lucas-003",
     )
     response = _start_explicit_transfer_workflow(
-        {"messages": [request], "thread_id": "thread-lucas"}, context
+        {"messages": [request], "thread_id": "thread-lucas"},
+        _agent_test_context(),
     )
     assert response is not None
     assert not response.tool_calls
     assert "already open" in response.content.casefold()
-    assert response.name == "oraiflow_action_ack"
+    # This is a new-turn admission block, not a browser receipt for the prior
+    # draft. It must not reuse the previous action ID or mark this turn as done.
+    assert response.name is None
+    assert response.id == f"oraiflow-transfer-blocked:{request.id}"
+    assert "oraiflow_frontend_action_receipt" not in response.additional_kwargs
+    from services.agent_runtime.action_response_guard import (
+        has_successful_frontend_ack_after_latest_user,
+    )
+
+    assert not has_successful_frontend_ack_after_latest_user([request, response])
+
+
+def test_unmatched_stale_ui_draft_context_does_not_block_a_new_transfer():
+    from services.agent_runtime.agent import _start_explicit_transfer_workflow
+
+    context = _agent_test_context()
+    context["transfer_draft_state"] = {
+        "workflow_id": "stale-workflow-from-another-session",
+        "action_id": "stale-action-from-another-session",
+        "status": "open",
+    }
+    request = HumanMessage("send 100 EUR to Anna from savings", id="anna-new-turn")
+
+    response = _start_explicit_transfer_workflow(
+        {"messages": [request], "thread_id": "thread-anna"},
+        context,
+    )
+
+    assert response is not None
+    assert response.tool_calls[0]["name"] == "search_contacts"
+    assert "already open" not in response.content.casefold()
+
+
+def test_correlated_open_draft_in_same_transcript_blocks_a_new_transfer_after_restart():
+    from services.agent_runtime.agent import _start_explicit_transfer_workflow
+    from shared.transfer_workflow import with_workflow
+
+    context = _agent_test_context()
+    old_request = HumanMessage("send 50 EUR to Lucas from savings", id="old-lucas-turn")
+    old_workflow = {
+        "workflow_id": "trf-existing-draft",
+        "action_id": "act-existing-draft",
+        "stage": "DRAFT_OPENED",
+        "amount": "50",
+        "currency": "EUR",
+    }
+    old_owner = with_workflow(AIMessage("The editable transfer draft is open."), old_workflow)
+    request = HumanMessage("send 100 EUR to Anna from savings", id="new-anna-turn")
+    context["transfer_draft_state"] = {
+        "workflow_id": old_workflow["workflow_id"],
+        "action_id": old_workflow["action_id"],
+        "status": "open",
+    }
+
+    response = _start_explicit_transfer_workflow(
+        {"messages": [old_request, old_owner, request], "thread_id": "thread-lucas"},
+        context,
+    )
+
+    assert response is not None
+    assert not response.tool_calls
+    assert "earlier request" in response.content.casefold()
+    assert response.name is None
+    assert response.id == f"oraiflow-transfer-blocked:{request.id}"
+    assert "oraiflow_frontend_action_receipt" not in response.additional_kwargs
+
+
+def test_new_transfer_block_responses_have_distinct_ids_for_distinct_turns():
+    from services.agent_runtime.agent import _start_explicit_transfer_workflow
+    from services.agent_runtime.transfer_replay_store import (
+        reserve_transfer_draft_request,
+        update_transfer_draft_request,
+    )
+
+    workflow = {
+        "workflow_id": "trf-existing-draft",
+        "action_id": "act-existing-draft",
+        "stage": "DRAFT_REQUESTED",
+        "amount": "100",
+        "currency": "EUR",
+    }
+    assert reserve_transfer_draft_request("thread-lucas", "old-turn", workflow)[0]
+    opened = {**workflow, "stage": "DRAFT_OPENED", "last_action_status": "draft_opened"}
+    update_transfer_draft_request("thread-lucas", "old-turn", opened, "open")
+
+    context = _agent_test_context()
+    first_request = HumanMessage("send 100 EUR to Anna from savings", id="new-turn-1")
+    second_request = HumanMessage("send 100 EUR to Anna from savings", id="new-turn-2")
+    first_response = _start_explicit_transfer_workflow(
+        {"messages": [first_request], "thread_id": "thread-lucas"},
+        context,
+    )
+    second_response = _start_explicit_transfer_workflow(
+        {"messages": [second_request], "thread_id": "thread-lucas"},
+        context,
+    )
+
+    assert first_response is not None and second_response is not None
+    assert first_response.id == "oraiflow-transfer-blocked:new-turn-1"
+    assert second_response.id == "oraiflow-transfer-blocked:new-turn-2"
+    assert first_response.id != second_response.id
+    assert first_response.name is None and second_response.name is None
+    assert not first_response.tool_calls and not second_response.tool_calls
+    assert "oraiflow_frontend_action_receipt" not in first_response.additional_kwargs
+    assert "oraiflow_frontend_action_receipt" not in second_response.additional_kwargs
+
+
+def test_replayed_blocked_transfer_turn_remains_a_visible_plain_response():
+    from services.agent_runtime.agent import _start_explicit_transfer_workflow
+    from services.agent_runtime.transfer_replay_store import (
+        reserve_transfer_draft_request,
+        update_transfer_draft_request,
+    )
+
+    active_workflow = {
+        "workflow_id": "trf-lucas-already-open",
+        "action_id": "act-lucas-already-open",
+        "stage": "DRAFT_REQUESTED",
+        "amount": "100",
+        "currency": "EUR",
+    }
+    assert reserve_transfer_draft_request(
+        "thread-transfer-visible-block",
+        "lucas-turn",
+        active_workflow,
+    )[0]
+    update_transfer_draft_request(
+        "thread-transfer-visible-block",
+        "lucas-turn",
+        {**active_workflow, "stage": "DRAFT_OPENED"},
+        "open",
+    )
+
+    request = HumanMessage(
+        content="send 100 EUR to Anna from savings",
+        id="anna-blocked-turn",
+    )
+    state = {
+        "messages": [request],
+        "thread_id": "thread-transfer-visible-block",
+    }
+    first = _start_explicit_transfer_workflow(state, _agent_test_context())
+    replay = _start_explicit_transfer_workflow(state, _agent_test_context())
+
+    assert first is not None and replay is not None
+    assert first.id == replay.id == "oraiflow-transfer-blocked:anna-blocked-turn"
+    assert first.name is None and replay.name is None
+    assert not first.tool_calls and not replay.tool_calls
+    assert "already open" in first.content.casefold()
+    assert "oraiflow_frontend_action_receipt" not in first.additional_kwargs
+
+
+def test_transfer_replay_scope_uses_runtime_thread_id_and_never_global_default():
+    from services.agent_runtime.agent import _transfer_replay_scope, _with_runtime_thread_id
+
+    root = HumanMessage("hello", id="root-user-message")
+    request = HumanMessage("send 100 EUR to Anna from savings", id="current-user-message")
+    original = {"messages": [root, request]}
+    scoped = _with_runtime_thread_id(
+        original,
+        {"configurable": {"thread_id": "agui-thread-anna"}},
+    )
+
+    assert scoped["thread_id"] == "agui-thread-anna"
+    assert _transfer_replay_scope(scoped, request.id) == (
+        "agui-thread-anna",
+        "current-user-message",
+    )
+    assert _transfer_replay_scope({"messages": [request]}, request.id) == (
+        "conversation:current-user-message",
+        "current-user-message",
+    )
+    assert _transfer_replay_scope({"messages": [HumanMessage("hello")]}, None)[0] == ""
+
+
+def test_non_transfer_message_without_thread_identity_is_not_misclassified_as_transfer():
+    from services.agent_runtime.agent import _start_explicit_transfer_workflow
+
+    response = _start_explicit_transfer_workflow(
+        {"messages": [HumanMessage("What did I spend on coffee?")]},
+        _agent_test_context(),
+    )
+    assert response is None
 
 
 def test_closed_transfer_request_replay_is_terminal_and_does_not_reopen():
@@ -930,8 +1134,8 @@ def test_explicit_transfer_request_enters_the_canonical_workflow_before_semantic
     from services.agent_runtime.agent import _start_explicit_transfer_workflow
 
     context = _agent_test_context()
-    request = HumanMessage(content="send 50 EUR to Lucas")
-    state = {"messages": [request]}
+    request = HumanMessage(content="send 50 EUR to Lucas", id="canonical-transfer-turn")
+    state = {"messages": [request], "thread_id": "thread-canonical-transfer"}
     started = _start_explicit_transfer_workflow(state, context)
 
     assert started is not None
@@ -952,8 +1156,14 @@ def test_explicit_transfer_source_preference_is_preserved_for_verified_account_r
     from services.agent_runtime.agent import _start_explicit_transfer_workflow
 
     context = _agent_test_context()
-    request = HumanMessage(content="send 50 EUR to John from the account with the highest amount")
-    started = _start_explicit_transfer_workflow({"messages": [request]}, context)
+    request = HumanMessage(
+        content="send 50 EUR to John from the account with the highest amount",
+        id="transfer-source-preference-turn",
+    )
+    started = _start_explicit_transfer_workflow(
+        {"messages": [request], "thread_id": "thread-transfer-source-preference"},
+        context,
+    )
     assert started is not None
     workflow = latest_pending_workflow([request, started])
     assert workflow is not None
@@ -967,7 +1177,7 @@ def test_production_transfer_continues_carter_then_everyday_and_opens_once():
     context = _agent_test_context()
     current_turn = "send 50 EUR to John"
     assessment = _transfer_assessment("John", "50", current_turn)
-    request = HumanMessage(content=current_turn)
+    request = HumanMessage(content=current_turn, id="production-transfer-turn")
     proposed = AIMessage(
         content="",
         tool_calls=[
@@ -1008,6 +1218,7 @@ def test_production_transfer_continues_carter_then_everyday_and_opens_once():
     )
     state = {
         "messages": [request, validated, searched],
+        "thread_id": "thread-production-transfer",
         "copilotkit": {
             "context": [
                 {
@@ -1118,7 +1329,10 @@ def test_production_transfer_highest_amount_reply_schedules_verified_balance_rea
     from services.agent_runtime.agent import _handle_transfer_workflow
 
     context = _agent_test_context()
-    request = HumanMessage(content="send 50 EUR to John")
+    request = HumanMessage(
+        content="send 50 EUR to John",
+        id="transfer-highest-amount-turn",
+    )
     contact_assessment = _transfer_assessment("John", "50", "send 50 EUR to John")
     proposed = AIMessage(
         content="",
@@ -1160,6 +1374,7 @@ def test_production_transfer_highest_amount_reply_schedules_verified_balance_rea
     )
     state = {
         "messages": [request, validated, contact_message],
+        "thread_id": "thread-transfer-highest-amount",
         "copilotkit": {
             "context": [
                 {
@@ -1380,6 +1595,45 @@ def test_academy_personal_financial_health_question_schedules_registered_read_on
     assert "Financial Health badge" in explanation.content
 
 
+def test_personal_loan_installment_read_returns_the_next_fact_without_academy_education():
+    from datetime import date
+
+    from services.agent_runtime.academy import _business_date
+    from shared.loan_demo import build_demo_loan_record
+
+    question = "When is my next loan installement?"
+    state = {"messages": [HumanMessage(content=question)], "copilotkit": {}}
+    read = _academy_personal_data_read_step(state)
+    assert read is not None
+    capability = get_registry()["capabilities"]["banking.loans.overview"]
+    call_id = read.tool_calls[0]["id"]
+    business_today = _business_date()
+    loan = build_demo_loan_record(disbursement_date=business_today)
+    envelope = create_result_envelope(
+        "banking.loans.overview",
+        "SUCCESS",
+        data=loan,
+        trace_id="loan-next-installment",
+    )
+    tool_result = ToolMessage(
+        name=capability["name"],
+        tool_call_id=call_id,
+        content=json.dumps(envelope),
+    )
+    resumed = {"messages": [HumanMessage(content=question), read, tool_result], "copilotkit": {}}
+
+    answer = _academy_personal_data_response_step(resumed)
+    assert answer is not None
+    expected_due_date = date.fromisoformat(loan["first_due_date"])
+    expected_due_label = f"{expected_due_date.day} {expected_due_date.strftime('%B %Y')}"
+    assert expected_due_label in answer.content
+    assert "EUR 223.73" in answer.content
+    assert "payment completion is not tracked" in answer.content
+    assert "Principal is the amount borrowed" not in answer.content
+    assert "APR expresses" not in answer.content
+    assert "Would you like" not in answer.content
+
+
 def test_academy_general_credit_score_question_does_not_schedule_personal_snapshot():
     question = (
         "How is a credit score different from an ORAIflow Financial Health badge, "
@@ -1456,6 +1710,515 @@ def test_short_answer_and_explicit_followup_marker_preserve_pending_task_context
         pending = _pending_semantic_tasks([prior, current], answer)
         assert len(pending) == 1
         assert pending[0]["intent_id"] == "TRANSACTION_ANALYSIS"
+
+
+def test_completed_transaction_analysis_remains_available_as_interpretation_context_only():
+    result_data = {
+        "period": "last_7_days",
+        "period_start": "2026-11-27",
+        "period_end": "2026-12-03",
+        "business_timezone": "Europe/Prague",
+        "flow": "outflows",
+        "analysis_mode": "activity",
+        "measure": "sum",
+        "group_by": "none",
+        "include_transfers": False,
+        "transaction_count": 0,
+        "truncated": False,
+        "summary_by_currency": [],
+        "groups": [],
+        "transactions": [],
+        "merchant_query": None,
+        "category_query": "TRANSPORT",
+    }
+    envelope = create_result_envelope(
+        "banking.transactions.analyze",
+        "SUCCESS",
+        data=result_data,
+        trace_id="analysis-turn",
+    )
+    previous_question = HumanMessage(
+        content="How much did I spend on transit last week?",
+        id="analysis-question-1",
+    )
+    assistant_call = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "analyze_customer_transactions",
+                "args": {"period": "last_7_days", "category_query": "TRANSPORT"},
+                "id": "analysis-call-1",
+                "type": "tool_call",
+            }
+        ],
+    )
+    tool_result = ToolMessage(
+        name="analyze_customer_transactions",
+        tool_call_id="analysis-call-1",
+        content=json.dumps(envelope),
+    )
+    final_answer = AIMessage(
+        content="I found no booked transactions matching transport last week.",
+        id="analysis-answer-1",
+        additional_kwargs={
+            "oraiflow_task_plan": {
+                "schema_version": "1.0.0",
+                "tasks": [
+                    {
+                        "task_id": "analysis-task-1",
+                        "intent_id": "TRANSACTION_ANALYSIS",
+                        "status_hint": "PLANNED",
+                        "capability_id": "banking.transactions.analyze",
+                        "semantic_slots": {
+                            "period": "last_7_days",
+                            "flow": "outflows",
+                            "measure": "sum",
+                        },
+                        "semantic_entities": {"category_query": "TRANSPORT"},
+                        "semantic_evidence": [
+                            {"field": "period", "source": "current_turn", "quote": "last week"},
+                            {"field": "flow", "source": "current_turn", "quote": "spend"},
+                            {"field": "measure", "source": "current_turn", "quote": "How much"},
+                            {
+                                "field": "category_query",
+                                "source": "current_turn",
+                                "quote": "transit",
+                            },
+                        ],
+                        "tool_call_ids": ["analysis-call-1"],
+                    }
+                ],
+            }
+        },
+    )
+    current_question = HumanMessage(content="So the last month?", id="analysis-question-2")
+
+    messages = [previous_question, assistant_call, tool_result, final_answer, current_question]
+    pending_tasks = _pending_semantic_tasks(messages, current_question.content)
+    assert pending_tasks == []  # The completed read is not reopened as a pending task.
+
+    contexts = _pending_conversation_contexts(messages, pending_tasks)
+    assert len(contexts) == 1
+    context = contexts[0]
+    assert _recent_resolved_transaction_context(messages) == context
+    assert context is not None
+    assert context["profile_id"] == "recent_result"
+    assert context["context_type"] == "active_topic"
+    assert context["payload"] == {
+        "intent_id": "TRANSACTION_ANALYSIS",
+        "previous_question": "How much did I spend on transit last week?",
+        "slots": {
+            "period": "last_7_days",
+            "flow": "outflows",
+            "measure": "sum",
+        },
+        "entities": {"category_query": "TRANSPORT"},
+        "semantic_evidence": {
+            "period": "last week",
+            "flow": "spend",
+            "measure": "How much",
+            "category_query": "transit",
+        },
+        "result_outcome": "EMPTY",
+    }
+    # No workflow identity, tool name, account ID, executable arguments or
+    # prior result payload is retained by the conversation-context adapter.
+    assert "analysis-call-1" not in str(context)
+    assert "banking.transactions.analyze" not in str(context["payload"])
+
+
+def test_recent_result_frame_survives_multiple_elliptical_category_turns():
+    original_question = HumanMessage(
+        content="How much did I spend on transport last month?",
+        id="frame-q1",
+    )
+    original_evidence = [
+        {"field": "period", "source": "current_turn", "quote": "last month"},
+        {"field": "flow", "source": "current_turn", "quote": "spend"},
+        {"field": "measure", "source": "current_turn", "quote": "How much"},
+        {"field": "category_query", "source": "current_turn", "quote": "transport"},
+    ]
+    first_result_data = {
+        "period": "last_month",
+        "period_start": "2026-11-01",
+        "period_end": "2026-11-30",
+        "business_timezone": "Europe/Prague",
+        "flow": "outflows",
+        "analysis_mode": "activity",
+        "measure": "sum",
+        "group_by": "none",
+        "include_transfers": False,
+        "transaction_count": 3,
+        "truncated": False,
+        "summary_by_currency": [],
+        "groups": [],
+        "transactions": [],
+        "merchant_query": None,
+        "category_query": "TRANSPORT",
+    }
+    first_envelope = create_result_envelope(
+        "banking.transactions.analyze",
+        "SUCCESS",
+        data=first_result_data,
+        trace_id="frame-first",
+    )
+    coffee_question = HumanMessage(content="and coffee?", id="frame-q2")
+    coffee_call = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "analyze_customer_transactions",
+                "args": {
+                    "period": "last_month",
+                    "flow": "outflows",
+                    "merchant_query": "coffee",
+                    "include_transfers": False,
+                },
+                "id": "frame-call-2",
+                "type": "tool_call",
+            }
+        ],
+    )
+    coffee_result_data = {
+        **first_result_data,
+        "merchant_query": "coffee",
+        "category_query": None,
+    }
+    coffee_envelope = create_result_envelope(
+        "banking.transactions.analyze",
+        "SUCCESS",
+        data=coffee_result_data,
+        trace_id="frame-coffee",
+    )
+    coffee_result = ToolMessage(
+        name="analyze_customer_transactions",
+        tool_call_id="frame-call-2",
+        content=json.dumps(coffee_envelope),
+    )
+    coffee_answer = AIMessage(
+        content="Your coffee spending totalled EUR 10.05.",
+        additional_kwargs={
+            "oraiflow_task_plan": {
+                "tasks": [
+                    {
+                        "task_id": "frame-task-2",
+                        "intent_id": "TRANSACTION_ANALYSIS",
+                        "status_hint": "PLANNED",
+                        "capability_id": "banking.transactions.analyze",
+                        "semantic_slots": {
+                            "period": "last_month",
+                            "flow": "outflows",
+                            "measure": "sum",
+                        },
+                        "semantic_entities": {"merchant_query": "coffee"},
+                        "semantic_evidence": [
+                            *[
+                                {
+                                    "field": item["field"],
+                                    "source": "conversation",
+                                    "quote": item["quote"],
+                                }
+                                for item in original_evidence[:3]
+                            ],
+                            {
+                                "field": "merchant_query",
+                                "source": "current_turn",
+                                "quote": "coffee",
+                            },
+                        ],
+                        "tool_call_ids": ["frame-call-2"],
+                    }
+                ]
+            }
+        },
+    )
+    grocery_question = HumanMessage(content="and grocery?", id="frame-q3")
+    messages = [
+        original_question,
+        AIMessage(content="Your transport spending was EUR 78.50."),
+        # The first result is retained in history, but the latest completed
+        # turn is the coffee analysis and owns the frame that should continue.
+        ToolMessage(
+            name="analyze_customer_transactions",
+            tool_call_id="frame-call-1",
+            content=json.dumps(first_envelope),
+        ),
+        coffee_question,
+        coffee_call,
+        coffee_result,
+        coffee_answer,
+        grocery_question,
+    ]
+
+    context = _recent_resolved_transaction_context(messages)
+    assert context is not None
+    payload = context["payload"]
+    assert payload["slots"] == {
+        "period": "last_month",
+        "flow": "outflows",
+        "measure": "sum",
+    }
+    assert payload["entities"] == {"merchant_query": "coffee"}
+    assert payload["semantic_evidence"]["period"] == "last month"
+    assert payload["semantic_evidence"]["flow"] == "spend"
+    assert payload["semantic_evidence"]["measure"] == "How much"
+    assert payload["semantic_evidence"]["merchant_query"] == "coffee"
+
+
+def test_recent_resolved_transaction_context_rejects_mixed_task_turns():
+    result_data = {
+        "period": "last_30_days",
+        "period_start": "2026-11-04",
+        "period_end": "2026-12-03",
+        "business_timezone": "Europe/Prague",
+        "flow": "outflows",
+        "analysis_mode": "activity",
+        "measure": "sum",
+        "group_by": "none",
+        "include_transfers": False,
+        "transaction_count": 0,
+        "truncated": False,
+        "summary_by_currency": [],
+        "groups": [],
+        "transactions": [],
+        "merchant_query": None,
+        "category_query": "TRANSPORT",
+    }
+    envelope = create_result_envelope(
+        "banking.transactions.analyze",
+        "SUCCESS",
+        data=result_data,
+        trace_id="mixed-analysis",
+    )
+    previous = HumanMessage(content="Show transport spending and my account balance", id="q1")
+    final = AIMessage(
+        content="Here are the results.",
+        additional_kwargs={
+            "oraiflow_task_plan": {
+                "tasks": [
+                    {
+                        "intent_id": "TRANSACTION_ANALYSIS",
+                        "capability_id": "banking.transactions.analyze",
+                        "tool_call_ids": ["analysis-call"],
+                    },
+                    {"intent_id": "ACCOUNT_BALANCE", "capability_id": "banking.accounts.balance"},
+                ]
+            }
+        },
+    )
+    result = ToolMessage(
+        name="analyze_customer_transactions",
+        tool_call_id="analysis-call",
+        content=json.dumps(envelope),
+    )
+    current = HumanMessage(content="And coffee?", id="q2")
+
+    assert _recent_resolved_transaction_context([previous, final, result, current]) is None
+
+
+def test_recent_result_continuation_requires_a_fresh_transaction_analysis_task():
+    from services.agent_runtime.task_interpretation import (
+        InterpretedTask,
+        TurnInterpretationAssessment,
+    )
+    from shared.conversation_resolution import ConversationResolutionDecision
+
+    context = {
+        "context_id": "recent-result-answer-1",
+        "profile_id": "recent_result",
+        "context_type": "active_topic",
+        "owner_message_id": "answer-1",
+        "status": "ACTIVE",
+        "payload": {
+            "intent_id": "TRANSACTION_ANALYSIS",
+            "previous_question": "How much did I spend on transport last week?",
+            "slots": {"period": "last_7_days", "flow": "outflows"},
+            "entities": {"category_query": "TRANSPORT"},
+            "result_outcome": "EMPTY",
+        },
+    }
+    fresh_task = TurnInterpretationAssessment(
+        tasks=[InterpretedTask(intent_id="TRANSACTION_ANALYSIS")],
+        conversation_resolution=ConversationResolutionDecision(
+            action="MODIFY_CONTEXT",
+            context_id="recent-result-answer-1",
+            confidence=0.93,
+        ),
+    )
+    message, accepted = _resolve_interpreted_conversation_context(
+        fresh_task,
+        [context],
+        "So the last month?",
+        {"messages": []},
+    )
+    assert message is None
+    assert accepted is fresh_task
+
+    no_task = TurnInterpretationAssessment(
+        resolution="NEEDS_CLARIFICATION",
+        conversation_resolution=ConversationResolutionDecision(
+            action="CONTINUE_CONTEXT",
+            context_id="recent-result-answer-1",
+            confidence=0.82,
+        ),
+        clarification_message=None,
+    )
+    message, _ = _resolve_interpreted_conversation_context(
+        no_task,
+        [context],
+        "And coffee?",
+        {"messages": []},
+    )
+    assert message is not None
+    assert "category or merchant" in message.content
+    assert not message.tool_calls
+
+
+def test_recent_resolved_transaction_context_requires_correlated_tool_receipt():
+    result_data = {
+        "period": "last_30_days",
+        "period_start": "2026-11-04",
+        "period_end": "2026-12-03",
+        "business_timezone": "Europe/Prague",
+        "flow": "outflows",
+        "analysis_mode": "activity",
+        "measure": "sum",
+        "group_by": "none",
+        "include_transfers": False,
+        "transaction_count": 0,
+        "truncated": False,
+        "summary_by_currency": [],
+        "groups": [],
+        "transactions": [],
+        "merchant_query": None,
+        "category_query": "TRANSPORT",
+    }
+    envelope = create_result_envelope(
+        "banking.transactions.analyze",
+        "SUCCESS",
+        data={
+            **result_data,
+            "period_start": "2026-11-04",
+            "period_end": "2026-12-03",
+            "business_timezone": "Europe/Prague",
+            "truncated": False,
+            "summary_by_currency": [],
+            "groups": [],
+        },
+        trace_id="uncorrelated-analysis",
+    )
+    previous = HumanMessage(content="How much did I spend on transport?", id="q1")
+    final = AIMessage(
+        content="No matching records.",
+        additional_kwargs={
+            "oraiflow_task_plan": {
+                "tasks": [
+                    {
+                        "intent_id": "TRANSACTION_ANALYSIS",
+                        "status_hint": "PLANNED",
+                        "capability_id": "banking.transactions.analyze",
+                        "semantic_slots": {"period": "last_30_days"},
+                        "tool_call_ids": ["expected-call"],
+                    }
+                ]
+            }
+        },
+    )
+    uncorrelated_result = ToolMessage(
+        name="analyze_customer_transactions",
+        tool_call_id="unrelated-call",
+        content=json.dumps(envelope),
+    )
+    current = HumanMessage(content="And coffee?", id="q2")
+
+    assert (
+        _recent_resolved_transaction_context(
+            [
+                previous,
+                final,
+                uncorrelated_result,
+                current,
+            ]
+        )
+        is None
+    )
+
+
+def test_recent_resolved_transaction_context_requires_planned_tool_call_identity():
+    previous = HumanMessage(content="How much did I spend on transport?", id="q1")
+    final = AIMessage(
+        content="No matching records.",
+        additional_kwargs={
+            "oraiflow_task_plan": {
+                "tasks": [
+                    {
+                        "intent_id": "TRANSACTION_ANALYSIS",
+                        "status_hint": "PLANNED",
+                        "capability_id": "banking.transactions.analyze",
+                        "semantic_slots": {"period": "last_30_days"},
+                    }
+                ]
+            }
+        },
+    )
+    current = HumanMessage(content="And coffee?", id="q2")
+    assert _recent_resolved_transaction_context([previous, final, current]) is None
+
+
+def test_recent_resolved_transaction_context_requires_a_validated_result():
+    previous = HumanMessage(content="How much did I spend on transport?", id="q1")
+    final = AIMessage(
+        content="I found no matching records.",
+        additional_kwargs={
+            "oraiflow_task_plan": {
+                "tasks": [
+                    {
+                        "intent_id": "TRANSACTION_ANALYSIS",
+                        "status_hint": "PLANNED",
+                        "capability_id": "banking.transactions.analyze",
+                        "tool_call_ids": ["bad-call"],
+                    }
+                ]
+            }
+        },
+    )
+    invalid_result = ToolMessage(
+        name="analyze_customer_transactions",
+        tool_call_id="bad-call",
+        content="{not-json",
+    )
+    current = HumanMessage(content="And coffee?", id="q2")
+    assert _recent_resolved_transaction_context([previous, final, invalid_result, current]) is None
+
+
+def test_conversation_excerpt_counts_customer_visible_messages_not_tool_protocol_events():
+    previous_question = HumanMessage(
+        content="How much did I spend on transport last week?",
+        id="q1",
+    )
+    tool_events = [
+        ToolMessage(
+            name="analyze_customer_transactions",
+            tool_call_id=f"call-{index}",
+            content="{}",
+        )
+        for index in range(20)
+    ]
+    previous_answer = AIMessage(content="Your transport spending was EUR 78.50.", id="a1")
+    current_question = HumanMessage(content="And coffee?", id="q2")
+
+    excerpt = _conversation_excerpt(
+        [
+            previous_question,
+            *tool_events,
+            previous_answer,
+            current_question,
+        ]
+    )
+
+    assert "How much did I spend on transport last week?" in excerpt
+    assert "Your transport spending was EUR 78.50." in excerpt
+    assert "call-19" not in excerpt
 
 
 def test_draft_requested_uses_exact_browser_open_state_as_terminal_receipt_without_model_replay():

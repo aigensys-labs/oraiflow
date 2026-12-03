@@ -21,6 +21,7 @@ from services.agent_runtime.task_interpretation import (
     TaskEvidence,
     intent_validation_capability,
     normalise_task_payload,
+    semantic_concept_conflict_clarification,
 )
 from shared.contracts.decision_routing import load_decision_routing_policy, task_dispatch_for_class
 from services.agent_runtime.decision_router import classify_intent_task_class
@@ -29,6 +30,8 @@ from shared.contracts.registry import (
     get_registry,
     match_transaction_category,
     match_transaction_categories,
+    semantic_concept_slot_conflicts,
+    semantic_concept_slot_value,
     validate_capability_input,
 )
 
@@ -106,34 +109,61 @@ def _has_registered_selector_marker(spec: dict[str, Any], customer_text: str) ->
     return False
 
 
-def _semantic_value_from_customer_text(spec: dict[str, Any], customer_text: str) -> str | None:
-    """Resolve one unambiguous semantic value from phrases registered in OCCF.
+def _semantic_value_from_customer_text(
+    spec: dict[str, Any],
+    customer_text: str,
+    *,
+    intent_id: str | None = None,
+    field_name: str | None = None,
+    registry: dict[str, Any] | None = None,
+) -> str | None:
+    """Resolve one value from local field phrases and shared semantic concepts.
 
-    Longer registered phrases suppress their contained shorter phrases (for
-    example, "income versus expenses" must remain "all", not "inflows").
-    Conflicting semantic categories are deliberately left unresolved here.
+    Longer local phrases suppress contained shorter phrases. Shared concepts
+    are the cross-intent vocabulary source for repeated financial meanings. If
+    their result conflicts with an explicit local field phrase, leave the field
+    unresolved rather than selecting whichever rule happened to run first.
     """
     phrase_map = spec.get("evidence_phrases", {})
-    if not isinstance(phrase_map, dict) or not customer_text:
-        return None
     normalized_text = f" {_normalise(customer_text)} "
     matches: list[tuple[int, str, str]] = []
-    for value, phrases in phrase_map.items():
-        if not isinstance(value, str) or not isinstance(phrases, list):
-            continue
-        for phrase in phrases:
-            normalized_phrase = _normalise(phrase)
-            if normalized_phrase and f" {normalized_phrase} " in normalized_text:
-                matches.append((len(normalized_phrase), normalized_phrase, value))
-    if not matches:
+    if isinstance(phrase_map, dict):
+        for value, phrases in phrase_map.items():
+            if not isinstance(value, str) or not isinstance(phrases, list):
+                continue
+            for phrase in phrases:
+                normalized_phrase = _normalise(phrase)
+                if normalized_phrase and f" {normalized_phrase} " in normalized_text:
+                    matches.append((len(normalized_phrase), normalized_phrase, value))
+    direct_value: str | None = None
+    if matches:
+        specific = [
+            item
+            for item in matches
+            if not any(
+                other[0] > item[0] and f" {item[1]} " in f" {other[1]} " for other in matches
+            )
+        ]
+        values = {item[2] for item in specific}
+        if len(values) == 1:
+            direct_value = next(iter(values))
+        elif values:
+            return None
+
+    concept_match = (
+        semantic_concept_slot_value(
+            customer_text,
+            intent_id,
+            field_name,
+            registry,
+        )
+        if intent_id and field_name
+        else None
+    )
+    concept_value = concept_match[0] if concept_match else None
+    if direct_value and concept_value and direct_value != concept_value:
         return None
-    specific = [
-        item
-        for item in matches
-        if not any(other[0] > item[0] and f" {item[1]} " in f" {other[1]} " for other in matches)
-    ]
-    values = {item[2] for item in specific}
-    return next(iter(values)) if len(values) == 1 else None
+    return concept_value or direct_value
 
 
 def _resolve_semantic_inputs(
@@ -160,7 +190,13 @@ def _resolve_semantic_inputs(
         definition = definitions.get(name, {})
         if not isinstance(definition, dict):
             return None
-        inferred = _semantic_value_from_customer_text(definition, customer_text)
+        inferred = _semantic_value_from_customer_text(
+            definition,
+            customer_text,
+            intent_id=task.intent_id,
+            field_name=name,
+            registry=get_registry(),
+        )
         if inferred is not None:
             return inferred
         location = definition.get("location", "slots")
@@ -186,7 +222,13 @@ def _resolve_semantic_inputs(
         # explicitly attempted a selector but no supported value matches,
         # clarify rather than silently dropping the request. Otherwise the
         # normal registered default applies.
-        registered_value = _semantic_value_from_customer_text(spec, customer_text)
+        registered_value = _semantic_value_from_customer_text(
+            spec,
+            customer_text,
+            intent_id=task.intent_id,
+            field_name=field_name,
+            registry=get_registry(),
+        )
         if registered_value is None and _has_registered_selector_marker(spec, customer_text):
             unsupported.append(field_name)
             continue
@@ -238,6 +280,11 @@ def _apply_registered_semantic_evidence(
     definitions = execution_plan.get("semantic_inputs", {})
     if not isinstance(definitions, dict) or not customer_text:
         return task
+    concept_conflicts = semantic_concept_slot_conflicts(
+        customer_text,
+        task.intent_id,
+        get_registry(),
+    )
     slots = dict(task.slots)
     entities = dict(task.entities)
     evidence = list(task.evidence)
@@ -245,7 +292,15 @@ def _apply_registered_semantic_evidence(
     for field_name, spec in definitions.items():
         if not isinstance(field_name, str) or not isinstance(spec, dict):
             continue
-        inferred = _semantic_value_from_customer_text(spec, customer_text)
+        if field_name in concept_conflicts:
+            continue
+        inferred = _semantic_value_from_customer_text(
+            spec,
+            customer_text,
+            intent_id=task.intent_id,
+            field_name=field_name,
+            registry=get_registry(),
+        )
         if inferred is None:
             continue
         location = spec.get("location", "slots")
@@ -866,6 +921,30 @@ def plan_interpreted_task(
         }
     task_class = classify_intent_task_class(task.intent_id, registry)
     dispatch = task_dispatch_for_class(task_class)
+    if task.intent_id == "TRANSACTION_ANALYSIS":
+        conflicts = semantic_concept_slot_conflicts(
+            str(sources.get("current_turn", "")),
+            task.intent_id,
+            registry,
+        )
+        if conflicts:
+            conflicting_fields = sorted(conflicts)
+            return {
+                "task_id": task_id,
+                "intent_id": task.intent_id,
+                "task_class": task_class,
+                "status": "CLARIFICATION_REQUIRED",
+                "reason_code": "COMPOUND_FINANCIAL_EVENTS_REQUIRE_SEPARATE_ANALYSIS",
+                "missing_fields": conflicting_fields,
+                "clarification_question": semantic_concept_conflict_clarification(
+                    str(sources.get("current_turn", "")),
+                    registry,
+                )
+                or (
+                    "Your question includes more than one type of financial activity. "
+                    "I need to keep those results separate. Which activity should I analyze first?"
+                ),
+            }
     if task_class == "resource":
         planned_resource = _plan_resource_task(task, sources=sources, registry=registry)
         planned_resource["model_resolution"] = task.resolution
@@ -1224,6 +1303,12 @@ def plan_interpreted_task(
         "applicable_confidence_dimensions": sorted(applicable_dimensions),
         "model_resolution": task.resolution,
         "model_clarification_reconciled": task.resolution == "NEEDS_CLARIFICATION",
+        # Persist only the validated customer-supported semantic frame. Defaults
+        # resolved during argument compilation are intentionally not included;
+        # recent_result may inherit explicit evidence, never runtime defaults.
+        "semantic_slots": dict(task.slots),
+        "semantic_entities": dict(task.entities),
+        "semantic_evidence": [item.model_dump(mode="json") for item in task.evidence],
     }
 
 

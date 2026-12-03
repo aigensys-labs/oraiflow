@@ -479,7 +479,7 @@ def test_recent_salary_request_uses_recurring_inflows_and_conditional_365_day_wi
     current_text = "What was my recent salary?"
     candidates = discover_intent_candidates(current_text)
     candidate = next(item for item in candidates if item["intent_id"] == "TRANSACTION_ANALYSIS")
-    assert candidate["match_kind"] == "semantic_phrase"
+    assert candidate["match_kind"] == "semantic_concept"
 
     assessment = TurnInterpretationAssessment(
         tasks=[

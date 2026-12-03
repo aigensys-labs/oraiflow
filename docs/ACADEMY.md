@@ -28,7 +28,7 @@ The Knowledge library contains the full explanations, examples and related topic
 
 General education does not require customer-specific financial claims. When a question asks about the customer's recorded Financial Health position or illustrative loan terms, the Agent Runtime must use the corresponding registered, authenticated read-only capability before explaining those facts. The model and authored Knowledge articles cannot supply balances, rates or payment status.
 
-When a customer asks for their own transaction figures, the registered `TRANSACTION_ANALYSIS` intent and `banking.transactions.analyze` capability are required. Academy content must not classify a single incoming entry as salary or invent amounts from examples.
+When a customer asks for their own transaction figures—including total income over a requested period—the registered `TRANSACTION_ANALYSIS` intent and `banking.transactions.analyze` capability take precedence over general Academy education. Academy content must not intercept a clear historical financial-data request, classify a single incoming entry as recurring salary, or invent amounts from examples. A salary/payroll question may request recurring-inflow screening, but the result is only a recorded-pattern signal and does not prove employment or payer identity. A personal “net cash flow” question is also a historical financial-data request and must use `TRANSACTION_ANALYSIS` with a signed all-direction calculation; general questions asking what cash flow means or how to plan a budget remain Academy education. The net calculation excludes recorded category `TRANSFER` rows by default to avoid double-counting categorized internal movements, and discloses when a customer explicitly includes them.
 
 ## Response style
 

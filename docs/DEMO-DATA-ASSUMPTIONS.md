@@ -10,6 +10,8 @@ The local demo needs enough historical activity to exercise the transaction-anal
 
 A fresh database starts with the seven booked activity rows in `db/init/001-schema.sql`. When `DEMO_TRANSACTION_HISTORY_ENABLED=true`, the additive runtime migration inserts 28 more booked rows with stable IDs (`txn-demo-008` through `txn-demo-035`). The intended fixture therefore contains **35 booked transactions** over approximately **63 days**, spanning at least two months and usually three calendar months.
 
+The original schema includes one salary-labelled credit and the additive fixture contributes two more salary-labelled credits at approximately 31 and 62 days before the migration anchor. Together they are intended to exercise incoming-payment screening over the rolling 365-day window, not a historical calendar-year report. The fixture contains no 2025 transaction rows when the current demo date is in 2026; “last year” correctly means the previous complete calendar year and can therefore return no records. “Last 12 months” is a distinct rolling window and is expected to include the seeded salary credits.
+
 The extended records deliberately include:
 
 - repeated coffee purchases across separate months;

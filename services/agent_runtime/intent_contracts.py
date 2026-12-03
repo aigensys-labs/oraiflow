@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from shared.contracts.registry import get_registry
+from shared.contracts.registry import get_registry, match_semantic_concepts
 
 
 def _normalise(value: str) -> str:
@@ -179,8 +179,10 @@ def discover_intent_candidates(text: str, *, limit: int = 5) -> list[dict[str, A
     pattern_query = str(text or "").casefold()
     query_tokens = set(query.split())
     candidates: list[dict[str, Any]] = []
+    registry = get_registry()
+    matched_concepts = match_semantic_concepts(text, registry)
 
-    for intent_id, contract in get_registry().get("intents", {}).items():
+    for intent_id, contract in registry.get("intents", {}).items():
         recognition = contract.get("recognition", {}) if isinstance(contract, dict) else {}
         discovery = contract.get("semantic_discovery", {}) if isinstance(contract, dict) else {}
         if not isinstance(discovery, dict):
@@ -191,8 +193,46 @@ def discover_intent_candidates(text: str, *, limit: int = 5) -> list[dict[str, A
             for pattern in recognition.get("exclusions", [])
             if isinstance(pattern, str)
         )
-        if excluded:
+        excluded_concepts = set(recognition.get("exclude_concepts", []))
+        matched_concept_ids = {item["concept_id"] for item in matched_concepts}
+        if excluded or excluded_concepts.intersection(matched_concept_ids):
             continue
+
+        intent_concepts = set(discovery.get("concepts", []))
+        relevant_concepts = [
+            item
+            for item in matched_concepts
+            if item["concept_id"] in intent_concepts
+            and isinstance(item.get("routes", {}).get(intent_id), dict)
+        ]
+        best_concept = max(
+            relevant_concepts,
+            key=lambda item: int(item.get("routes", {}).get(intent_id, {}).get("score", 0)),
+            default=None,
+        )
+        concept_score = (
+            int(best_concept.get("routes", {}).get(intent_id, {}).get("score", 0))
+            if best_concept
+            else 0
+        )
+        matched_concept_details = []
+        for concept_match in relevant_concepts:
+            concept_definition = registry.get("semantic_concepts", {}).get(
+                concept_match.get("concept_id"), {}
+            )
+            concept_route = concept_match.get("routes", {}).get(intent_id, {})
+            matched_concept_details.append(
+                {
+                    "concept_id": concept_match.get("concept_id"),
+                    "meaning": str(concept_definition.get("description", ""))[:240],
+                    "matched_phrases": list(concept_match.get("matched_terms", [])),
+                    "field_value_hints": (
+                        dict(concept_route.get("slots", {}))
+                        if isinstance(concept_route.get("slots", {}), dict)
+                        else {}
+                    ),
+                }
+            )
 
         score = 0
         match_kind = "keyword_overlap"
@@ -230,6 +270,14 @@ def discover_intent_candidates(text: str, *, limit: int = 5) -> list[dict[str, A
                         score += 3 if len(words) > 1 else 2
                     elif words and words.issubset(query_tokens):
                         score += 1
+
+        # A shared semantic concept is a first-class exact discovery signal.
+        # The same concept definition also supplies the field-level slot values
+        # used by interpretation repair and deterministic planning.
+        if concept_score > score:
+            score = concept_score
+            match_kind = "semantic_concept"
+            matched_phrase = None
 
         fuzzy_token = None
         if score == 0:
@@ -270,7 +318,7 @@ def discover_intent_candidates(text: str, *, limit: int = 5) -> list[dict[str, A
         if not capability_id and supporting:
             capability_id = supporting[0]
         capability = (
-            get_registry().get("capabilities", {}).get(capability_id, {}) if capability_id else {}
+            registry.get("capabilities", {}).get(capability_id, {}) if capability_id else {}
         )
         candidates.append(
             {
@@ -283,6 +331,8 @@ def discover_intent_candidates(text: str, *, limit: int = 5) -> list[dict[str, A
                 "score": score,
                 "match_kind": match_kind,
                 "matched_phrase": matched_phrase,
+                "matched_concepts": [item["concept_id"] for item in relevant_concepts],
+                "matched_concept_details": matched_concept_details,
                 "matched_typo_token": fuzzy_token,
                 # Only exact registry phrases and deterministic patterns may feed
                 # the canonical fast path. Fuzzy discovery is always LLM-only.
@@ -367,6 +417,8 @@ def intent_discovery_context(text: str, *, limit: int = 4) -> list[dict[str, Any
                 "response_mode": item["response_mode"],
                 "match_kind": item["match_kind"],
                 "matched_phrase": item.get("matched_phrase"),
+                "matched_concepts": list(item.get("matched_concepts", [])),
+                "matched_concept_details": list(item.get("matched_concept_details", [])),
                 "matched_typo_token": item.get("matched_typo_token"),
                 # Keep semantic vocabulary scoped to the candidates relevant to this
                 # customer turn. The registry remains the authoritative source for

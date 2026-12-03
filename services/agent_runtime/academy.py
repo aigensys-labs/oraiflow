@@ -7,12 +7,18 @@ only declare which registered intent the Agent Runtime must execute.
 
 from __future__ import annotations
 
+import os
 import re
 import uuid
+from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from shared.contracts.registry import get_registry
-from services.agent_runtime.intent_contracts import discover_intent_candidates
+from services.agent_runtime.intent_contracts import (
+    classify_canonical_read_intent,
+    discover_intent_candidates,
+)
 from services.agent_runtime.knowledge_base import (
     article_for_academy_topic,
     articles_for_academy_topic,
@@ -202,7 +208,15 @@ def _topic_has_local_personal_reference(text: str, topic: dict[str, Any]) -> boo
     if not owner_positions:
         return False
 
-    topic_terms = [str(topic.get("title", "")), *[str(item) for item in topic.get("keywords", [])]]
+    # Broad discovery keywords explain when an Academy article is relevant;
+    # they are not necessarily sufficient evidence to retrieve personal data.
+    # A topic may narrow its data-read trigger with personal_data_keywords.
+    personal_terms = topic.get("personal_data_keywords")
+    topic_terms = (
+        [str(topic.get("title", "")), *[str(item) for item in personal_terms]]
+        if isinstance(personal_terms, list)
+        else [str(topic.get("title", "")), *[str(item) for item in topic.get("keywords", [])]]
+    )
     for term in topic_terms:
         term_words = _normalised_topic_text(term).split()
         if not term_words:
@@ -249,10 +263,15 @@ def academy_direct_guidance_for_request(text: str) -> str | None:
     Broad or comparative topics are not expanded into a mini-article in chat;
     long-form material lives in the shared Knowledge catalogue.
     """
+    # A registered, unambiguous factual read must win over general education.
+    # This applies to every canonical read, not only transaction analysis.
+    if classify_canonical_read_intent(text) is not None:
+        return None
+
     candidates = discover_intent_candidates(text, limit=8)
     if any(
         item.get("intent_id") == "TRANSACTION_ANALYSIS"
-        and item.get("match_kind") == "semantic_phrase"
+        and item.get("match_kind") in {"semantic_phrase", "semantic_concept"}
         and int(item.get("score", 0)) >= 1000
         for item in candidates
     ):
@@ -645,20 +664,101 @@ def _money_from_minor(value: Any, currency: str) -> str:
     return f"{currency} {amount:,.2f}"
 
 
-def render_loan_schedule_explanation(data: dict[str, Any], customer_text: str = "") -> str:
-    """Render verified loan facts and a readable, non-tabular illustrative schedule.
+def _business_date(today: date | None = None) -> date:
+    """Return today's date in the same configured timezone used by banking queries."""
+    if today is not None:
+        return today
+    timezone_name = str(os.getenv("ORAI_BUSINESS_TIMEZONE") or "Europe/Prague").strip()
+    return datetime.now(ZoneInfo(timezone_name)).date()
 
-    The schedule is expressed as short lines rather than a Markdown table so
-    disclaimers and conversational follow-ups cannot be absorbed into table rows
-    by clients with different Markdown support.
+
+def _installment_date(item: dict[str, Any]) -> date | None:
+    """Parse one ISO schedule date without treating malformed data as a due date."""
+    try:
+        return date.fromisoformat(str(item.get("due_date") or ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _upcoming_installments(data: dict[str, Any], today: date) -> list[dict[str, Any]]:
+    """Return dated schedule rows that have not passed, ordered by due date."""
+    rows = data.get("installments")
+    if not isinstance(rows, list):
+        return []
+    dated = [
+        (due_date, item)
+        for item in rows
+        if isinstance(item, dict)
+        and (due_date := _installment_date(item)) is not None
+        and due_date >= today
+    ]
+    return [item for _due_date, item in sorted(dated, key=lambda pair: pair[0])]
+
+
+def _format_schedule_date(value: date) -> str:
+    """Format an ISO schedule date without platform-specific directives."""
+    return f"{value.day} {value.strftime('%B %Y')}"
+
+
+def render_loan_schedule_explanation(
+    data: dict[str, Any],
+    customer_text: str = "",
+    *,
+    today: date | None = None,
+) -> str:
+    """Render only verified loan facts relevant to the customer's question.
+
+    A request for the next instalment returns the next dated schedule row, not
+    generic credit education or the first rows of a possibly historical schedule.
+    Illustrative schedules are never described as proof that a payment is due or
+    has been made.
     """
     if not isinstance(data, dict) or not data:
-        return "I couldn't find an illustrative loan record. I can still explain principal, interest or APR generally, but I won't invent loan terms or dates."
+        return (
+            "I couldn't find a loan record in your ORAIflow profile, "
+            "so I can't give you an instalment date or amount."
+        )
     currency = str(data.get("currency") or "").upper()
     if not re.fullmatch(r"[A-Z]{3}", currency):
         return "I retrieved a loan record, but its currency could not be validated, so I won't display calculated amounts."
 
-    name = str(data.get("product_name") or "Illustrative loan")
+    text = re.sub(r"\s+", " ", str(customer_text or "")).casefold()
+    current_date = _business_date(today)
+    upcoming = _upcoming_installments(data, current_date)
+    not_tracked = data.get("demo_only") is True or data.get("payment_tracking") == "NOT_TRACKED"
+    tracking_note = (
+        " The schedule is illustrative; payment completion is not tracked, so "
+        "ORAIflow cannot confirm whether an instalment has been paid."
+        if not_tracked
+        else ""
+    )
+    next_installment_request = bool(
+        re.search(
+            r"\b(?:when|what\s+(?:date|day))\b.{0,80}"
+            r"\b(?:next|upcoming)\b.{0,50}"
+            r"\b(?:instal\w*|install\w*|repayment|payment)\b|"
+            r"\b(?:next|upcoming)(?:\s+(?:my|loan|scheduled|monthly))*\s+"
+            r"(?:instal\w*|install\w*|repayment|payment)\b",
+            text,
+        )
+    )
+    if next_installment_request:
+        if not upcoming:
+            return (
+                "There is no future instalment date in the recorded loan schedule. "
+                "Because payment completion is not tracked, I can't infer whether "
+                "past instalments were paid."
+            )
+        item = upcoming[0]
+        due_date = _installment_date(item)
+        number = item.get("installment_number")
+        payment = _money_from_minor(item.get("payment_minor"), currency)
+        number_text = f"Instalment {number}" if isinstance(number, int) else "The next instalment"
+        return (
+            f"{number_text} is scheduled for {_format_schedule_date(due_date)}: {payment}."
+            f"{tracking_note}"
+        )
+
     principal = _money_from_minor(data.get("principal_minor"), currency)
     outstanding = _money_from_minor(data.get("outstanding_principal_minor"), currency)
     monthly = _money_from_minor(data.get("monthly_payment_minor"), currency)
@@ -671,54 +771,67 @@ def render_loan_schedule_explanation(data: dict[str, Any], customer_text: str = 
         else None
     )
     rate_bps = data.get("annual_interest_rate_bps")
-    if isinstance(rate_bps, int) and not isinstance(rate_bps, bool):
-        from decimal import Decimal
-
-        annual_rate = f"{Decimal(rate_bps) / Decimal(100):.2f}%"
-    else:
-        annual_rate = "not provided"
+    term_text = f"{term} months" if term else "term not provided"
+    name = str(data.get("product_name") or "Recorded loan")
 
     is_schedule_request = bool(
         re.search(
-            r"\b(schedule|instalments?|installments?|repayment table|payment breakdown|month by month|each payment)\b",
-            customer_text or "",
-            re.I,
+            r"\b(?:schedule|instal\w*|install\w*|repayment table|payment breakdown|"
+            r"month by month|each payment)\b",
+            text,
         )
     )
-    term_text = f"{term} months" if term else "term not provided"
+    asks_concepts = bool(
+        re.search(
+            r"\b(?:explain|difference|principal|interest|apr|annual percentage rate|"
+            r"amortisation|amortization)\b",
+            text,
+        )
+    )
     answer = (
-        f"{name}: {principal} original, {outstanding} outstanding over {term_text}. "
-        f"Scheduled instalment {monthly}; total interest {total_interest}; total repayment {total_repayment}."
+        f"{name}: {principal} original principal; {outstanding} outstanding; "
+        f"scheduled instalment {monthly}; term {term_text}; "
+        f"total interest {total_interest}; total repayment {total_repayment}."
     )
-    answer += (
-        "\n\nPrincipal is the amount borrowed; the principal part of an instalment reduces what remains outstanding. "
-        "Interest is the cost of borrowing for that period. APR expresses the annualised total cost of credit, "
-        "including relevant mandatory fees. "
-        f"The recorded annual rate is {annual_rate}, not APR; no fee breakdown is recorded, so a verified APR is unavailable."
-    )
+    if asks_concepts:
+        answer += (
+            "\n\nPrincipal is the amount borrowed, and the principal part of an instalment reduces "
+            "the outstanding balance. Interest is the cost of borrowing for the period. "
+            "APR expresses the annualised total cost of credit, including relevant mandatory fees. "
+        )
+        if isinstance(rate_bps, int) and not isinstance(rate_bps, bool):
+            from decimal import Decimal
+
+            annual_rate = f"{Decimal(rate_bps) / Decimal(100):.2f}%"
+            answer += (
+                f"The recorded annual interest rate is {annual_rate}, not APR; "
+                "the fee breakdown needed to verify APR is not recorded."
+            )
+        else:
+            answer += "A verified APR is not recorded."
 
     if is_schedule_request:
-        installments = (
-            data.get("installments") if isinstance(data.get("installments"), list) else []
-        )
         rows: list[str] = []
-        for item in installments[:3]:
-            if not isinstance(item, dict):
+        for item in upcoming[:3]:
+            due_date = _installment_date(item)
+            if due_date is None:
                 continue
             number = item.get("installment_number")
-            date = str(item.get("due_date") or "date unavailable")
             payment = _money_from_minor(item.get("payment_minor"), currency)
-            principal_part = _money_from_minor(item.get("principal_minor"), currency)
-            interest_part = _money_from_minor(item.get("interest_minor"), currency)
-            rows.append(
-                f"{number if isinstance(number, int) else '—'}. {date}: {payment} total "
-                f"({principal_part} principal + {interest_part} interest)"
+            line = (
+                f"{number if isinstance(number, int) else '—'}. "
+                f"{_format_schedule_date(due_date)}: {payment}"
             )
+            if asks_concepts:
+                principal_part = _money_from_minor(item.get("principal_minor"), currency)
+                interest_part = _money_from_minor(item.get("interest_minor"), currency)
+                line += f" ({principal_part} principal + {interest_part} interest)"
+            rows.append(line)
         if rows:
-            answer += "\n\nFirst illustrative instalments:\n" + "\n".join(rows)
+            answer += "\n\nUpcoming scheduled instalments:\n" + "\n".join(rows)
+        else:
+            answer += "\n\nThere are no future dated instalments in the recorded schedule."
 
-    if data.get("demo_only") is True or data.get("payment_tracking") == "NOT_TRACKED":
-        answer += "\n\nThis schedule is illustrative; payment completion is not tracked."
-    elif data.get("payment_tracking") not in {"TRACKED", "PARTIAL"}:
-        answer += "\n\nPayment tracking status is not available."
+    if not_tracked:
+        answer += "\n\nThe schedule is illustrative; payment completion is not tracked."
     return answer

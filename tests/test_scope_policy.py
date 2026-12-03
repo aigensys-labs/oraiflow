@@ -301,6 +301,15 @@ def test_personal_leverage_advice_requires_badge_snapshot_but_general_education_
     assert classification == "EDUCATIONAL_GUIDANCE"
     assert "More debt" in message
 
+    from services.agent_runtime.academy import academy_personal_snapshot_intent
+
+    loan_due_question = "When is my next loan installement?"
+    assert academy_personal_snapshot_intent(loan_due_question) == "LOAN_INFORMATION"
+    assert (
+        academy_personal_snapshot_intent("How is my loan repayment affecting my leverage?")
+        == "FINANCIAL_HEALTH_EXPLANATION"
+    )
+
 
 def test_successful_capability_outcome_cannot_be_replaced_by_generic_scope_fallback():
     from services.agent_runtime.scope_policy import VERIFIED_OPERATION_RESPONSE

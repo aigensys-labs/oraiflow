@@ -14,9 +14,9 @@ It complements rather than replaces the technical architecture documentation:
 
 The intended audience is anyone designing, implementing, reviewing or evaluating the behavior of the Agent. This is the behavioral contract: what each stage is allowed to understand, decide, carry forward and execute.
 
-**Current contract baseline:** OCCF registry `1.5.25`. This document describes the current implementation, including its limitations and integration requirements. It is not a claim that every configured provider, browser or institution integration has passed end-to-end acceptance.
+**Current contract baseline:** OCCF registry `1.5.32`. This document describes the current implementation, including its limitations and integration requirements. It is not a claim that every configured provider, browser or institution integration has passed end-to-end acceptance.
 
-The current transaction-analysis route includes a bounded pre-assessment read path for one high-confidence exact OCCF semantic-phrase candidate without a merchant/payer selector. It reuses the canonical assessment and planner. Merchant/payer filters stay on the semantic interpretation path; a one-edit merchant normalization is accepted only when the exact token is captured by the registered extractor. A verified single-task aggregate uses deterministic result rendering rather than a second response-composition call.
+The current transaction-analysis route includes a registry-owned `FINANCIAL_NET_CASH_FLOW` concept for personal signed all-direction calculations; general cash-flow explanation remains Academy education. The previous calendar year (`last_calendar_year`) is distinct from rolling last 365 days, including explicit “last 12 months” wording. The current transaction-analysis route includes a bounded pre-assessment read path for one high-confidence OCCF semantic-phrase or shared semantic-concept candidate. It reuses the canonical assessment and planner. An exact registered category, exact registered merchant/description term or an explicitly grounded recipient filter after a historical-transfer concept can qualify when all selected fields are unambiguous. Novel merchant/payer values, likely spelling corrections and conflicting concepts stay on the existing semantic interpretation path. The planner repeats financial concept slot-conflict validation after model interpretation, before scheduling a read. A verified single-task aggregate uses deterministic result rendering rather than a second response-composition call.
 
 ## 1. The governing idea
 
@@ -27,6 +27,8 @@ This separation is the foundation of ORAIflow's conversational architecture.
 The LLM is good at understanding natural language, contextual references, paraphrases, entities and incomplete instructions. It is not the authority for application capabilities, executable parameters, customer identity, financial truth or financial authorization.
 
 The deterministic Agent Runtime owns state progression, validation, task planning, required-field checks, capability mapping, execution scheduling, receipt correlation and terminal outcomes. OCCF is the canonical source for registered intents, capability schemas, presentations and Kernel operations. The receiving boundary independently validates the specific operation it is asked to perform.
+
+For transaction analysis, the planner treats the semantic frame as a complete, evidence-backed unit: measure, direction, period, analysis mode, transfer scope and any merchant/category/account filter. A `recent_result` context may carry this validated frame through multiple elliptical turns, but each inherited slot/entity must retain a source quote from a customer-authored message. A follow-up changes only explicitly evidenced dimensions and always schedules a fresh read. If matched financial concepts select incompatible values (for example both `inflows` and `outflows`), the planner asks for clarification before any capability is scheduled; model interpretation cannot silently choose one side or execute a partial aggregate.
 
 The complete flow is therefore not:
 
@@ -130,9 +132,9 @@ Not every turn needs an LLM assessment. The runtime may handle a narrow, registe
 | 100 | `academy_personal_data` | Schedule a registered personal-data read when a declared Academy topic requires it |
 | 95 | `explicit_workspace_navigation` | Resolve a clear request to open a registered workspace |
 | 90 | `workspace_knowledge` | Explain a workspace using its maintained catalogue metadata |
+| 86 | `canonical_read_fast_path` | Execute an unambiguous registered read through its OCCF plan |
 | 85 | `academy_general_education` | Answer a general educational question from the Academy catalogue |
 | 80 | `connector_result_status` | Preserve a real connector failure as this turn's outcome |
-| 75 | `canonical_read_fast_path` | Execute an unambiguous registered read through its OCCF plan |
 | 70 | `assistant_capability_guide` | Explain the registered assistant capability catalogue |
 | 10 | `simple_social` | Handle a genuinely simple social turn after application resources have been considered |
 
@@ -150,13 +152,16 @@ When a semantic assessment is needed, the runtime assembles a focused context. I
 - the current workspace and selected account name;
 - the available workspace catalogue and account names/currencies (not account IDs or balances as free-form model authority);
 - OCCF-derived intent/capability relationships, task classes and catalogue metadata through the compact decision map;
-- bounded candidate-intent hints from the registry's semantic phrases, keywords and deterministic recognition patterns;
+- bounded candidate-intent hints from registry semantic phrases, keywords and deterministic recognition patterns;
+- matched shared semantic concepts from `shared/contracts/registry.json`, including exact phrases and candidate field-value evidence;
 - already validated capability results when relevant to the current task;
 - currently active, profile-filtered `pending_interactions` when a task, offer, selection or active topic may explain a short follow-up.
 
 The decision map is built from the current OCCF registry and Decision Routing Policy. It tells the interpreter what registered intents and resources mean and which task families exist. It does not hand the model raw database records, unrestricted MCP schemas, credentials, customer identifiers, or an executable menu of tools.
 
 The intent-candidate discovery helper is a **shortlisting aid**, not a classifier with authority. Empty or weak candidate hints do not prove the request is out of scope. The LLM still interprets ordinary paraphrases; deterministic patterns are bounded optimizations for known canonical forms.
+
+Financial language concepts are declared once in the registry under `semantic_concepts`. A concept defines compositional phrase evidence, exclusions, the intent routes it can support and any candidate semantic slot values. Each `all_of` phrase group is an independent evidence dimension. Registry validation rejects duplicates or whole-phrase containment between groups, preventing one lexical span from satisfying multiple conditions (for example the bare word `salary` satisfying both "financial event" and "question frame"). It also rejects self-veto exclusions and concepts simultaneously routed to and excluded by the same intent. The same concept matcher feeds intent discovery, evidence repair and deterministic planning; there is no separate salary/transfer synonym parser. Candidate concept details passed to the interpreter are advisory evidence only—not final slots, executable arguments or authority. Keyword-only partial references remain weak hints and cannot invoke the deterministic read path. When matched concepts select incompatible values for one field (for example `inflows` and `outflows`), the deterministic path abstains and leaves the turn to contextual interpretation rather than applying a partial default.
 
 ### Step 3 — Interpret meaning, not execution
 
@@ -214,11 +219,11 @@ Thresholds are intentionally not assigned arbitrary universal values. They must 
 
 ### Contextual message resolution before task planning
 
-Before a validated assessment is dispatched, the Agent may have active pending context such as a task awaiting clarification, an optional assistant offer, a navigation/contact selection or an active educational topic. `shared/conversation_resolution.py` applies the configured deterministic strategy when exactly one eligible context and one high-confidence outcome are present. Otherwise it abstains and the existing structured assessment call receives the profile-approved context.
+Before a validated assessment is dispatched, the Agent may have active pending context such as a task awaiting clarification, an optional assistant offer, a navigation/contact selection or an active educational topic. It may also retain one bounded `recent_result` context for the immediately preceding completed transaction-analysis read, but only when its successful (including zero-match) or partial result envelope validates and no live interaction owns the next reply. This completed context carries semantic meaning, not execution state. `shared/conversation_resolution.py` applies the configured deterministic strategy when exactly one eligible context and one high-confidence outcome are present. Otherwise it abstains and the existing structured assessment call receives the profile-approved context.
 
 The assessment may express a typed `conversation_resolution` (`ACCEPT_CONTEXT`, `DECLINE_CONTEXT`, `CONTINUE_CONTEXT`, `MODIFY_CONTEXT`, `ANSWER_CLARIFICATION`, `SELECT_CANDIDATE`, `NEW_REQUEST`, `CHANGE_TOPIC` or `ASK_CLARIFICATION`). It must reference the exact active context whenever the outcome continues or consumes one. The runtime validates the reference and profile-allowed action. A validated continuation is handed to the existing domain owner; a new request/topic proceeds to ordinary task planning. This is semantic context management only: it does not select capabilities or authorize actions.
 
-If no eligible interaction is active, the resolver returns `NO_CONTEXT` and ordinary interpretation proceeds. If one registered deterministic strategy resolves the interaction, the runtime validates and hands it to the existing owner. Otherwise, `NEEDS_INTERPRETATION` sends the allowlisted context to the same already-scheduled structured LLM assessment. The deterministic path is an optimization, not a whitelist. Any uncertain or compound reply proceeds to the same existing LLM interpretation call. See [Contextual Conversation Resolution](CONVERSATION-RESOLUTION.md).
+If no eligible interaction is available, the resolver returns `NO_CONTEXT` and ordinary interpretation proceeds. If one registered deterministic strategy resolves the interaction, the runtime validates and hands it to the existing owner. Otherwise, `NEEDS_INTERPRETATION` sends the allowlisted context to the same already-scheduled structured LLM assessment. For `recent_result`, the interpreter merges unchanged semantic filters with only the dimensions explicitly changed by the customer; the planner then creates a fresh read. The previous tool receipt/result is never reused. The deterministic path is an optimization, not a whitelist. Any uncertain or compound reply proceeds to the same existing LLM interpretation call. See [Contextual Conversation Resolution](CONVERSATION-RESOLUTION.md).
 
 ## Step 6 — Derive task class and registered execution plan
 
@@ -387,6 +392,8 @@ If the phrasing is ambiguous (for example, it could refer to a specific singular
 3. The workflow verifies recipient currency and obtains/validates an eligible source account. If a choice is needed, it asks; it does not silently select the first account.
 4. The runtime fills the registered transfer draft action only after the recipient contact ID and source account are resolved and amount/currency are validated.
 5. `prepare_transfer_draft` opens an editable browser draft. A successful `DRAFT_OPENED` receipt ends the transfer-preparation task.
+
+Transfer replay ownership is conversation-scoped. The AG-UI `thread_id` is attached at the graph boundary and preserved through demo workflow state; the stable customer-turn ID is the primary idempotency key for a particular one-shot draft action, while the stored thread ID owns the at-most-one-active-draft admission rule. Direct graph callers may derive an isolated conversation scope from the first stable customer-message ID when no AG-UI thread ID is available; if neither identity is available, a new transfer fails closed. The runtime never uses a process-global default conversation. The server replay ledger owns the at-most-one-active-draft rule for each conversation. Browser `transfer_draft_state` can corroborate an open draft after a runtime restart only when its exact workflow/action identity is also present in the same conversation's runtime-owned transcript. A block on a different customer turn is a fresh customer-facing response with its own message identity, not a reused receipt for the earlier browser action.
 6. No preview, approval, SCA, payment command or ledger write has occurred. Those require the separate customer-driven Banking Kernel flow.
 
 ## 6. Current implementation and known limitations

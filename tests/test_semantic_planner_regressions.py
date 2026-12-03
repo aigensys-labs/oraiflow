@@ -41,7 +41,8 @@ def test_account_aggregate_language_resolves_to_all_accounts_total_not_account_l
 def test_received_money_question_discovers_transaction_analysis_candidate():
     candidates = discover_intent_candidates("Did I receive any money in the last 30 days?")
     transaction = next(item for item in candidates if item["intent_id"] == "TRANSACTION_ANALYSIS")
-    assert transaction["match_kind"] == "semantic_phrase"
+    assert transaction["match_kind"] == "semantic_concept"
+    assert "FINANCIAL_INCOMING_ACTIVITY" in transaction["matched_concepts"]
     assert transaction["auto_resolve"] is False
 
 
@@ -65,7 +66,7 @@ def test_latest_transaction_explanation_is_a_semantic_hint_not_a_transaction_lis
     transaction = next(
         item for item in candidates if item["intent_id"] == "TRANSACTION_EXPLANATION"
     )
-    assert transaction["match_kind"] == "semantic_phrase"
+    assert transaction["match_kind"] in {"semantic_phrase", "semantic_concept"}
     assert transaction["auto_resolve"] is False
     assert classify_canonical_read_intent(utterance) is None
 
@@ -538,6 +539,10 @@ def test_each_registered_spending_category_uses_the_existing_deterministic_fast_
         "entity_extractors"
     ]["category_query"]["canonical_categories"]
     for index, (canonical, aliases) in enumerate(catalogue.items()):
+        if not aliases:
+            # TRANSFER is an internal canonical filter selected only through
+            # the explicit transfer-scope contract, not a spending category alias.
+            continue
         utterance = f"How much did I spend on {aliases[0]} this month?"
         assessment = safe_transaction_analysis_assessment(
             utterance,
@@ -609,3 +614,349 @@ def test_category_alias_overrides_a_model_misclassified_merchant_with_grounded_e
     assert planned["status"] == "PLANNED", planned
     assert planned["arguments"]["category_query"] == "TRANSPORT"
     assert "merchant_query" not in planned["arguments"]
+
+
+@pytest.mark.parametrize(
+    "utterance",
+    [
+        "what was my coffee spending recently?",
+        "did I spend anything on coffee recently?",
+    ],
+)
+def test_recent_coffee_paraphrases_compile_to_verified_outflow_read(utterance):
+    from services.agent_runtime.academy import academy_direct_guidance_for_request
+    from services.agent_runtime.task_interpretation import safe_transaction_analysis_assessment
+
+    candidates = discover_intent_candidates(utterance, limit=8)
+    transaction = next(item for item in candidates if item["intent_id"] == "TRANSACTION_ANALYSIS")
+    assert transaction["match_kind"] in {"semantic_phrase", "semantic_concept"}
+    assert safe_transaction_analysis_assessment(utterance, candidates) is not None
+    assert academy_direct_guidance_for_request(utterance) is None
+
+    assessment = safe_transaction_analysis_assessment(utterance, candidates)
+    planned = plan_interpreted_task(
+        assessment.tasks[0],
+        sources={"current_turn": utterance},
+        messages=[_human(utterance)],
+        context={},
+    )
+    assert planned["status"] == "PLANNED"
+    assert planned["arguments"]["period"] == "last_30_days"
+    assert planned["arguments"]["flow"] == "outflows"
+    assert planned["arguments"]["merchant_query"] == "coffee"
+
+
+@pytest.mark.parametrize(
+    "utterance, expected_merchant",
+    [
+        ("did I send any money?", None),
+        ("how much did I send?", None),
+        ("did I send money to John?", "John"),
+        ("how much did I send to John Mitchell?", "John Mitchell"),
+    ],
+)
+def test_historical_sent_money_is_read_only_outflow_analysis(utterance, expected_merchant):
+    from services.agent_runtime.task_interpretation import safe_transaction_analysis_assessment
+
+    candidates = discover_intent_candidates(utterance, limit=8)
+    candidate_ids = {item["intent_id"] for item in candidates}
+    assert "TRANSACTION_ANALYSIS" in candidate_ids
+    assert "TRANSFER_PREPARATION" not in candidate_ids
+    fast_assessment = safe_transaction_analysis_assessment(utterance, candidates)
+    assert fast_assessment is not None
+
+    task = InterpretedTask(
+        intent_id="TRANSACTION_ANALYSIS",
+        requested_outcome="EXPLANATION",
+        intent_confidence=0.98,
+        evidence=[TaskEvidence(field="intent", source="current_turn", quote=utterance)],
+    )
+    planned = plan_interpreted_task(
+        task,
+        sources={"current_turn": utterance},
+        messages=[_human(utterance)],
+        context={},
+    )
+    assert planned["status"] == "PLANNED"
+    assert planned["arguments"]["flow"] == "outflows"
+    assert planned["arguments"]["include_transfers"] is True
+    assert planned["arguments"]["category_query"] == "TRANSFER"
+    if expected_merchant is None:
+        assert "merchant_query" not in planned["arguments"]
+    else:
+        assert planned["arguments"]["merchant_query"] == expected_merchant
+
+
+def test_include_transfers_in_spending_is_not_rewritten_as_transfer_only_analysis():
+    from services.agent_runtime.task_interpretation import safe_transaction_analysis_assessment
+
+    utterance = "How much did I spend including transfers last month?"
+    assessment = safe_transaction_analysis_assessment(
+        utterance, discover_intent_candidates(utterance)
+    )
+    assert assessment is not None
+    planned = plan_interpreted_task(
+        assessment.tasks[0],
+        sources={"current_turn": utterance, "conversation": utterance},
+        messages=[_human(utterance)],
+        context={},
+    )
+    assert planned["status"] == "PLANNED", planned
+    assert planned["arguments"]["include_transfers"] is True
+    assert "category_query" not in planned["arguments"]
+
+
+def test_new_transfer_instruction_remains_a_transfer_workflow_candidate():
+    candidates = discover_intent_candidates("Please prepare a new transfer to John", limit=8)
+    assert any(item["intent_id"] == "TRANSFER_PREPARATION" for item in candidates)
+
+
+def test_transport_and_transit_use_the_same_registered_transaction_fast_path():
+    from services.agent_runtime.task_interpretation import safe_transaction_analysis_assessment
+
+    planned_arguments = []
+    for category in ("transport", "transit"):
+        utterance = f"How much did I spend on {category} last month?"
+        candidates = discover_intent_candidates(utterance)
+        transaction = next(
+            item for item in candidates if item["intent_id"] == "TRANSACTION_ANALYSIS"
+        )
+        assessment = safe_transaction_analysis_assessment(utterance, candidates)
+
+        assert transaction["match_kind"] == "semantic_phrase"
+        assert assessment is not None
+        plan = plan_interpreted_task(
+            assessment.tasks[0],
+            sources={"current_turn": utterance, "conversation": utterance},
+            messages=[_human(utterance)],
+            context={},
+        )
+        assert plan["status"] == "PLANNED"
+        planned_arguments.append(plan["arguments"])
+
+    assert planned_arguments[0] == planned_arguments[1]
+    assert planned_arguments[0]["category_query"] == "TRANSPORT"
+    assert planned_arguments[0]["include_transfers"] is False
+
+
+def test_historical_send_questions_are_read_only_transfer_category_analyses():
+    from services.agent_runtime.task_interpretation import safe_transaction_analysis_assessment
+
+    questions = (
+        "Did I send any money?",
+        "How much did I send?",
+        "How much did I send to John Mitchell?",
+        "Did I send money to John?",
+    )
+    for utterance in questions:
+        candidates = discover_intent_candidates(utterance)
+        assessment = safe_transaction_analysis_assessment(utterance, candidates)
+        assert assessment is not None, utterance
+        planned = plan_interpreted_task(
+            assessment.tasks[0],
+            sources={"current_turn": utterance, "conversation": utterance},
+            messages=[_human(utterance)],
+            context={},
+        )
+        assert planned["status"] == "PLANNED", (utterance, planned)
+        assert planned["arguments"]["flow"] == "outflows"
+        assert planned["arguments"]["include_transfers"] is True
+        assert planned["arguments"]["category_query"] == "TRANSFER"
+        if "John" in utterance:
+            assert planned["arguments"]["merchant_query"] in {"John", "John Mitchell"}
+
+
+def test_recent_transaction_context_resolves_elliptical_coffee_follow_up_without_model_call():
+    from services.agent_runtime.task_interpretation import (
+        safe_recent_transaction_analysis_assessment,
+    )
+
+    previous_question = "How much did I spend on transit last month?"
+    context = {
+        "context_id": "recent-result-transit-1",
+        "profile_id": "recent_result",
+        "context_type": "active_topic",
+        "owner_message_id": "prior-answer",
+        "status": "ACTIVE",
+        "payload": {
+            "intent_id": "TRANSACTION_ANALYSIS",
+            "previous_question": previous_question,
+            "slots": {"period": "last_month", "flow": "outflows"},
+            "entities": {"category_query": "TRANSPORT"},
+            "result_outcome": "SUCCESS",
+        },
+    }
+    utterance = "and how much on coffee?"
+    assessment = safe_recent_transaction_analysis_assessment(
+        utterance,
+        context,
+        discover_intent_candidates(utterance),
+    )
+
+    assert assessment is not None
+    assert assessment.conversation_resolution.action == "MODIFY_CONTEXT"
+    from shared.conversation_resolution import validate_interpreted_resolution
+
+    decision, rejection = validate_interpreted_resolution(
+        assessment.conversation_resolution,
+        [context],
+    )
+    assert rejection is None
+    assert decision is not None
+    planned = plan_interpreted_task(
+        assessment.tasks[0],
+        sources={
+            "current_turn": utterance,
+            "conversation": f"{previous_question}\n{utterance}",
+        },
+        messages=[_human(previous_question, "human-previous"), _human(utterance, "human-current")],
+        context={},
+    )
+    assert planned["status"] == "PLANNED", planned
+    assert planned["arguments"]["period"] == "last_month"
+    assert planned["arguments"]["flow"] == "outflows"
+    assert planned["arguments"]["merchant_query"] == "coffee"
+    assert "category_query" not in planned["arguments"]
+    assert planned["arguments"]["include_transfers"] is False
+
+
+def test_recent_transfer_question_keeps_period_when_followed_by_recipient_refinement():
+    from services.agent_runtime.task_interpretation import (
+        safe_recent_transaction_analysis_assessment,
+    )
+
+    previous_question = "Did I send any money last week?"
+    context = {
+        "context_id": "recent-result-transfers-1",
+        "profile_id": "recent_result",
+        "context_type": "active_topic",
+        "owner_message_id": "prior-answer",
+        "status": "ACTIVE",
+        "payload": {
+            "intent_id": "TRANSACTION_ANALYSIS",
+            "previous_question": previous_question,
+            "slots": {
+                "period": "last_7_days",
+                "flow": "outflows",
+                "transfer_scope": "category_transfers_only",
+            },
+            "entities": {},
+            "result_outcome": "SUCCESS",
+        },
+    }
+    utterance = "How much did I send to John Mitchell?"
+    assessment = safe_recent_transaction_analysis_assessment(
+        utterance,
+        context,
+        discover_intent_candidates(utterance),
+    )
+
+    assert assessment is not None
+    assert assessment.conversation_resolution.action == "MODIFY_CONTEXT"
+    from shared.conversation_resolution import validate_interpreted_resolution
+
+    decision, rejection = validate_interpreted_resolution(
+        assessment.conversation_resolution,
+        [context],
+    )
+    assert rejection is None
+    assert decision is not None
+    planned = plan_interpreted_task(
+        assessment.tasks[0],
+        sources={
+            "current_turn": utterance,
+            "conversation": f"{previous_question}\n{utterance}",
+        },
+        messages=[_human(previous_question, "human-previous"), _human(utterance, "human-current")],
+        context={},
+    )
+    assert planned["status"] == "PLANNED", planned
+    assert planned["arguments"]["period"] == "last_7_days"
+    assert planned["arguments"]["category_query"] == "TRANSFER"
+    assert planned["arguments"]["merchant_query"] == "John Mitchell"
+
+
+def test_amount_follow_up_after_send_question_keeps_the_previous_time_window():
+    from services.agent_runtime.task_interpretation import (
+        safe_recent_transaction_analysis_assessment,
+    )
+
+    previous_question = "Did I send any money last week?"
+    context = {
+        "context_id": "recent-result-transfers-amount",
+        "profile_id": "recent_result",
+        "context_type": "active_topic",
+        "owner_message_id": "prior-answer",
+        "status": "ACTIVE",
+        "payload": {
+            "intent_id": "TRANSACTION_ANALYSIS",
+            "previous_question": previous_question,
+            "slots": {
+                "period": "last_7_days",
+                "flow": "outflows",
+                "transfer_scope": "category_transfers_only",
+            },
+            "entities": {},
+            "result_outcome": "SUCCESS",
+        },
+    }
+    utterance = "How much did I send?"
+    assessment = safe_recent_transaction_analysis_assessment(
+        utterance,
+        context,
+        discover_intent_candidates(utterance),
+    )
+    assert assessment is not None
+    assert assessment.conversation_resolution.action == "MODIFY_CONTEXT"
+    planned = plan_interpreted_task(
+        assessment.tasks[0],
+        sources={"current_turn": utterance, "conversation": f"{previous_question}\n{utterance}"},
+        messages=[_human(previous_question, "send-question"), _human(utterance, "send-amount")],
+        context={},
+    )
+    assert planned["status"] == "PLANNED", planned
+    assert planned["arguments"]["period"] == "last_7_days"
+    assert planned["arguments"]["flow"] == "outflows"
+    assert planned["arguments"]["category_query"] == "TRANSFER"
+
+
+@pytest.mark.parametrize("category", ["transport", "transit"])
+def test_complete_new_spending_question_does_not_inherit_previous_transfer_scope(category):
+    from services.agent_runtime.task_interpretation import (
+        safe_recent_transaction_analysis_assessment,
+    )
+
+    context = {
+        "context_id": "recent-result-transfers-2",
+        "profile_id": "recent_result",
+        "context_type": "active_topic",
+        "owner_message_id": "prior-answer",
+        "status": "ACTIVE",
+        "payload": {
+            "intent_id": "TRANSACTION_ANALYSIS",
+            "previous_question": "Did I send any money?",
+            "slots": {"flow": "outflows", "transfer_scope": "category_transfers_only"},
+            "entities": {},
+            "result_outcome": "SUCCESS",
+        },
+    }
+    utterance = f"How much did I spend on {category} last month?"
+    assessment = safe_recent_transaction_analysis_assessment(
+        utterance,
+        context,
+        discover_intent_candidates(utterance),
+    )
+
+    # This is a complete, independently resolvable read, not a continuation of
+    # the previous outgoing-transfer scope.
+    assert assessment is not None
+    assert assessment.conversation_resolution is None
+    planned = plan_interpreted_task(
+        assessment.tasks[0],
+        sources={"current_turn": utterance},
+        messages=[_human(utterance)],
+        context={},
+    )
+    assert planned["status"] == "PLANNED", planned
+    assert planned["arguments"]["category_query"] == "TRANSPORT"
+    assert planned["arguments"]["include_transfers"] is False

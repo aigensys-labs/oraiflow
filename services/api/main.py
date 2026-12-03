@@ -316,6 +316,9 @@ async def config():
         "version": __version__,
         "workspace_name": os.getenv("DEMO_WORKSPACE_NAME", "Atlas Fintech").strip()
         or "Atlas Fintech",
+        "business_timezone": (
+            (os.getenv("ORAI_BUSINESS_TIMEZONE") or "Europe/Prague").strip() or "Europe/Prague"
+        ),
         **runtime,
         "mcp_required": True,
         "mode": "synthetic-local-demo",

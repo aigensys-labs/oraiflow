@@ -1,6 +1,6 @@
 # ORAIflow documentation
 
-**OCCF registry:** `1.5.25`
+**OCCF registry:** `1.5.32`
 
 This index is the entry point for the stable documentation shipped with the source repository. The root [README](../README.md) introduces the project and local startup.
 
@@ -12,10 +12,11 @@ This index is the entry point for the stable documentation shipped with the sour
 - [Decision Routing Policy](DECISION-ROUTING-POLICY.md) — bounded pre-assessment routes, contextual resolution profiles and their owners.
 - [Contextual Conversation Resolution](CONVERSATION-RESOLUTION.md) — the single policy-driven resolver: deterministic when unambiguous, existing LLM interpretation when uncertain, followed by deterministic context validation.
 - [Capability Contracts](CAPABILITY-CONTRACTS.md) — canonical OCCF registry, schemas and capability lifecycle.
+- [Shared Semantic Concepts](SEMANTIC-CONCEPTS.md) — compositional financial language concepts shared by discovery, evidence, multi-turn financial frames and planning.
 
 ## Customer and domain capabilities
 
-- [Transaction Analysis](TRANSACTION-ANALYSIS-CAPABILITY.md) — direction, period, merchant/category/account filters, aggregation and screening limitations.
+- [Transaction Analysis](TRANSACTION-ANALYSIS-CAPABILITY.md) — direction, period, calendar-vs-rolling windows, merchant/category/account filters, compositional follow-ups and transfer exclusions.
 - [Transfer Workflow](TRANSFER-WORKFLOW.md) — contact and source-account resolution, editable draft and approval boundary.
 - [Loan Account](LOAN-ACCOUNT.md) — illustrative liability data and repayment education limits.
 - [Financial Health Methodology](FINANCIAL-HEALTH-METHODOLOGY.md) — recorded-position calculations and label limitations.

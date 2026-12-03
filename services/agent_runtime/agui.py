@@ -29,6 +29,7 @@ from copilotkit import LangGraphAGUIAgent
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from copilotkit import CopilotKitState
 
@@ -49,6 +50,7 @@ from services.agent_runtime.agent import (
     _build_agent_turn_context,
     _attach_agent_turn_contract,
     _selected_account_context,
+    _with_runtime_thread_id,
     _pending_navigation_message,
     latest_human_text,
     build_graph,
@@ -214,7 +216,14 @@ def build_demo_agui_graph(checkpointer=None):
             for action in actions
         }
         context = _app_context(state)
-        transfer_state = {"messages": list(messages), "copilotkit": state.get("copilotkit") or {}}
+        # Preserve the AG-UI thread owner while the canonical transfer workflow
+        # performs its MCP read steps. A local subset state used to drop this
+        # identity and collapse replay protection into a fallback scope.
+        transfer_state = {
+            **state,
+            "messages": list(messages),
+            "copilotkit": state.get("copilotkit") or {},
+        }
         transfer_step = _start_explicit_transfer_workflow(transfer_state, context)
         if transfer_step is None:
             transfer_step = _handle_transfer_workflow(transfer_state, context)
@@ -399,7 +408,8 @@ def build_demo_agui_graph(checkpointer=None):
             reply, _tools = await run_demo_chat(query)
         return {"messages": [AIMessage(content=reply)]}
 
-    async def respond(state: ORAIState):
+    async def respond(state: ORAIState, config: RunnableConfig):
+        state = _with_runtime_thread_id(state, config)
         try:
             result = await _respond(state)
         except Exception:

@@ -23,6 +23,7 @@ from shared.contracts.registry import (
     capability_by_name,
     get_registry,
     match_transaction_category,
+    semantic_concept_slot_value,
     validate_result_envelope,
 )
 from services.agent_runtime.semantic_text import is_single_typo_variant
@@ -523,6 +524,7 @@ def _source_allowed_for_field(
     field_name: str,
     source: str,
     semantic_inputs: dict[str, Any] | None = None,
+    intent_id: str | None = None,
 ) -> bool:
     field = field_name.casefold()
     if field in (semantic_inputs or {}):
@@ -715,29 +717,47 @@ def _decimal_value_supported(value: str, quote: str) -> bool:
     return False
 
 
-def _registered_semantic_value_for_quote(spec: dict[str, Any], quote: str) -> str | None:
-    """Return a unique longest OCCF value evidenced by this exact quotation."""
+def _registered_semantic_value_for_quote(
+    spec: dict[str, Any],
+    quote: str,
+    *,
+    intent_id: str | None = None,
+    field_name: str | None = None,
+) -> str | None:
+    """Return one value grounded by local OCCF phrases or shared concepts."""
     phrase_map = spec.get("evidence_phrases", {})
-    if not isinstance(phrase_map, dict) or not phrase_map:
-        return None
     matches: list[tuple[int, int, str]] = []
-    for candidate_value, phrases in phrase_map.items():
-        if not isinstance(phrases, list):
-            continue
-        for phrase in phrases:
-            phrase = str(phrase or "").strip()
-            if not phrase:
+    if isinstance(phrase_map, dict):
+        for candidate_value, phrases in phrase_map.items():
+            if not isinstance(phrases, list):
                 continue
-            words = re.split(r"\s+", phrase)
-            pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in words) + r"(?!\w)"
-            match = re.search(pattern, quote, flags=re.IGNORECASE)
-            if match:
-                matches.append((len(words), len(phrase), str(candidate_value)))
-    if not matches:
+            for phrase in phrases:
+                phrase = str(phrase or "").strip()
+                if not phrase:
+                    continue
+                words = re.split(r"\s+", phrase)
+                pattern = r"(?<!\w)" + r"\s+".join(re.escape(word) for word in words) + r"(?!\w)"
+                match = re.search(pattern, quote, flags=re.IGNORECASE)
+                if match:
+                    matches.append((len(words), len(phrase), str(candidate_value)))
+    direct_value: str | None = None
+    if matches:
+        best_rank = max((item[0], item[1]) for item in matches)
+        values = {item[2] for item in matches if (item[0], item[1]) == best_rank}
+        if len(values) == 1:
+            direct_value = next(iter(values))
+        elif values:
+            return None
+
+    concept_match = (
+        semantic_concept_slot_value(quote, intent_id, field_name)
+        if intent_id and field_name
+        else None
+    )
+    concept_value = concept_match[0] if concept_match else None
+    if direct_value and concept_value and direct_value != concept_value:
         return None
-    best_rank = max((item[0], item[1]) for item in matches)
-    values = {item[2] for item in matches if (item[0], item[1]) == best_rank}
-    return next(iter(values)) if len(values) == 1 else None
+    return concept_value or direct_value
 
 
 def _field_value_supported(
@@ -746,6 +766,7 @@ def _field_value_supported(
     evidence_items: list[EvidenceQuote],
     sources: dict[str, str],
     semantic_inputs: dict[str, Any] | None = None,
+    intent_id: str | None = None,
 ) -> bool:
     """Validate a value according to its provenance role, not only substring equality.
 
@@ -778,7 +799,13 @@ def _field_value_supported(
         phrase_map = semantic_spec.get("evidence_phrases", {})
         if isinstance(phrase_map, dict) and phrase_map:
             return any(
-                _registered_semantic_value_for_quote(semantic_spec, quote) == value
+                _registered_semantic_value_for_quote(
+                    semantic_spec,
+                    quote,
+                    intent_id=intent_id,
+                    field_name=field_name,
+                )
+                == value
                 for quote in customer_quotes
             )
         # Backward-compatible behavior for older semantic fields which have
@@ -1017,7 +1044,14 @@ def anchor_assessment_evidence(
         existing = by_field.get(field_name, [])
         if any(
             _source_allowed_for_field(field_name, item.source, semantic_inputs)
-            and _field_value_supported(field_name, value, [item], sources, semantic_inputs)
+            and _field_value_supported(
+                field_name,
+                value,
+                [item],
+                sources,
+                semantic_inputs,
+                assessment.intent_id,
+            )
             for item in existing
         ):
             continue
@@ -1137,6 +1171,7 @@ def validate_interpretation_assessment(
             candidates,
             sources,
             semantic_inputs,
+            assessment.intent_id,
         ):
             unsupported.append(field_name)
     if unsupported_semantic_values:

@@ -109,6 +109,19 @@ def test_semantic_variants_share_registered_canonical_read_intents():
     assert classify_canonical_read_intent("do I have any loans?") == "LOAN_INFORMATION"
 
 
+def test_next_installment_questions_use_the_registered_loan_information_read():
+    from services.agent_runtime.academy import academy_direct_guidance_for_request
+
+    for question in (
+        "When is the next installment?",
+        "When is the next instalment?",
+        "When is my next loan installment?",
+        "What date is my next installment?",
+    ):
+        assert classify_canonical_read_intent(question) == "LOAN_INFORMATION"
+        assert academy_direct_guidance_for_request(question) is None
+
+
 def test_loan_information_declares_grounded_read_not_a_ui_presentation():
     from shared.contracts.registry import get_registry
 

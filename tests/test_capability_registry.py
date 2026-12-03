@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_registry_is_loadable_and_every_declared_schema_is_valid():
     registry = get_registry()
-    assert registry["registry_version"] == "1.5.25"
+    assert registry["registry_version"] == "1.5.32"
     assert len(registry["capabilities"]) == 11
     assert len(registry["intents"]) == 17
     assert len(registry["presentations"]) == 3

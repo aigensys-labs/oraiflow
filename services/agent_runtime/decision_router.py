@@ -133,7 +133,7 @@ def build_agent_decision_map(
         # argument_mappings or executable capability schemas.
         projected_intent = {
             "intent_id": intent_id,
-            "purpose": item["description"][:120],
+            "purpose": item["description"][:100],
             "task_class": task_class,
             "execution_owner": dispatch.handler if dispatch else "explain_supported_scope",
             "resource_id": item.get("resource_id"),

@@ -66,7 +66,7 @@ def get_registry() -> dict[str, Any]:
     """Load and return the canonical language-neutral capability registry."""
     with _REGISTRY_FILE.open("r", encoding="utf-8") as stream:
         registry = json.load(stream)
-    if registry.get("registry_version") not in {
+    supported_versions = {
         "1.0.0",
         "1.1.0",
         "1.2.0",
@@ -107,7 +107,15 @@ def get_registry() -> dict[str, Any]:
         "1.5.23",
         "1.5.24",
         "1.5.25",
-    }:
+        "1.5.26",
+        "1.5.27",
+        "1.5.28",
+        "1.5.29",
+        "1.5.30",
+        "1.5.31",
+        "1.5.32",
+    }
+    if registry.get("registry_version") not in supported_versions:
         raise RuntimeError("Unsupported ORAIflow contract registry version")
     if registry.get("execution_lifecycle", {}).get("version") != "1.0.0":
         raise RuntimeError("Unsupported ORAIflow execution lifecycle version")
@@ -164,10 +172,169 @@ def resolve_transaction_category(
         return None
     matches: set[str] = set()
     for canonical, aliases in _transaction_category_catalogue(registry).items():
-        candidates = [canonical, *(aliases if isinstance(aliases, list) else [])]
+        # Exact canonical identifiers remain valid at trusted runtime/MCP
+        # boundaries. Customer-text extraction uses match_transaction_categories,
+        # which only scans declared natural-language aliases. An empty alias
+        # list therefore keeps TRANSFER from matching the ordinary verb.
+        if str(value or "").strip() == str(canonical):
+            matches.add(str(canonical))
+            continue
+        candidates = aliases if isinstance(aliases, list) else []
         if any(_normalise_registered_phrase(alias) == normalized for alias in candidates):
             matches.add(str(canonical))
     return next(iter(matches)) if len(matches) == 1 else None
+
+
+def match_semantic_concepts(
+    customer_text: str,
+    registry: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Match shared, compositional language concepts declared by the registry.
+
+    Each ``all_of`` group contains alternatives and represents an independent
+    evidence dimension; at least one exact phrase from every group must occur.
+    Registry validation prevents overlapping group phrases so one lexical span
+    cannot satisfy multiple dimensions. Any phrase in ``none_of`` vetoes the
+    concept. This produces interpretation evidence only. A route or slot
+    mapping never grants execution authority.
+    """
+    source = registry if isinstance(registry, Mapping) else get_registry()
+    normalized_text = f" {_normalise_registered_phrase(customer_text)} "
+    if normalized_text == "  ":
+        return []
+    concepts = source.get("semantic_concepts", {})
+    if not isinstance(concepts, Mapping):
+        return []
+
+    matches: list[dict[str, Any]] = []
+    for concept_id, concept in concepts.items():
+        if not isinstance(concept_id, str) or not isinstance(concept, Mapping):
+            continue
+        matching = concept.get("match", {})
+        groups = matching.get("all_of", []) if isinstance(matching, Mapping) else []
+        exclusions = matching.get("none_of", []) if isinstance(matching, Mapping) else []
+        if not isinstance(groups, list) or not groups:
+            continue
+
+        matched_terms: list[str] = []
+        valid = True
+        for alternatives in groups:
+            if not isinstance(alternatives, list) or not alternatives:
+                valid = False
+                break
+            candidates = [
+                _normalise_registered_phrase(term)
+                for term in alternatives
+                if isinstance(term, str) and term.strip()
+            ]
+            found = [phrase for phrase in candidates if phrase and f" {phrase} " in normalized_text]
+            if not found:
+                valid = False
+                break
+            matched_terms.append(max(found, key=lambda value: (len(value.split()), len(value))))
+        if not valid:
+            continue
+
+        excluded = (
+            any(
+                (phrase := _normalise_registered_phrase(term)) and f" {phrase} " in normalized_text
+                for term in exclusions
+                if isinstance(term, str)
+            )
+            if isinstance(exclusions, list)
+            else False
+        )
+        if excluded:
+            continue
+
+        matches.append(
+            {
+                "concept_id": concept_id,
+                "priority": int(concept.get("priority", 0) or 0),
+                "matched_terms": matched_terms,
+                "routes": concept.get("routes", {}),
+            }
+        )
+
+    matches.sort(
+        key=lambda item: (-int(item["priority"]), str(item["concept_id"])),
+    )
+    return matches
+
+
+def semantic_concept_slot_value(
+    customer_text: str,
+    intent_id: str,
+    field_name: str,
+    registry: Mapping[str, Any] | None = None,
+) -> tuple[str, str] | None:
+    """Resolve one slot from the highest-priority matched shared concept.
+
+    Any conflicting values remain unresolved, regardless of concept priority.
+    The returned quotation is an exact registered phrase from the customer text.
+    """
+    source = registry if isinstance(registry, Mapping) else get_registry()
+    by_id = source.get("semantic_concepts", {})
+    candidates: list[tuple[int, int, str, str]] = []
+    for match in match_semantic_concepts(customer_text, source):
+        concept = by_id.get(match["concept_id"], {}) if isinstance(by_id, Mapping) else {}
+        route = match.get("routes", {}).get(intent_id, {})
+        slots = route.get("slots", {}) if isinstance(route, Mapping) else {}
+        value = slots.get(field_name) if isinstance(slots, Mapping) else None
+        if not isinstance(value, str) or not value:
+            continue
+        for term in match.get("matched_terms", []):
+            quote = _normalise_registered_phrase(term)
+            if quote:
+                candidates.append(
+                    (
+                        int(concept.get("priority", 0) or 0),
+                        len(quote.split()),
+                        value,
+                        quote,
+                    )
+                )
+                break
+    if not candidates:
+        return None
+    # Priority resolves overlapping concepts that agree (for example generic
+    # incoming activity and the more specific salary-screening concept). It
+    # must never conceal a compound request that selects incompatible values.
+    if len({item[2] for item in candidates}) != 1:
+        return None
+    best_priority = max(item[0] for item in candidates)
+    best = [item for item in candidates if item[0] == best_priority]
+    selected = max(best, key=lambda item: (item[1], len(item[3])))
+    return selected[2], selected[3]
+
+
+def semantic_concept_slot_conflicts(
+    customer_text: str,
+    intent_id: str,
+    registry: Mapping[str, Any] | None = None,
+) -> dict[str, tuple[str, ...]]:
+    """Return semantic fields selected incompatibly by matched concepts.
+
+    This is a conservative safety check for deterministic interpretation. A
+    compound request that selects both inflows and outflows must not receive a
+    partial fast-path plan with defaults silently filling the unresolved slot.
+    """
+    source = registry if isinstance(registry, Mapping) else get_registry()
+    values_by_field: dict[str, set[str]] = {}
+    for match in match_semantic_concepts(customer_text, source):
+        routes = match.get("routes", {})
+        route = routes.get(intent_id, {}) if isinstance(routes, Mapping) else {}
+        slots = route.get("slots", {}) if isinstance(route, Mapping) else {}
+        if not isinstance(slots, Mapping):
+            continue
+        for field_name, value in slots.items():
+            if isinstance(field_name, str) and isinstance(value, str) and value:
+                values_by_field.setdefault(field_name, set()).add(value)
+    return {
+        field_name: tuple(sorted(values))
+        for field_name, values in values_by_field.items()
+        if len(values) > 1
+    }
 
 
 def match_transaction_categories(
@@ -186,7 +353,10 @@ def match_transaction_categories(
         return []
     matches: list[tuple[int, int, str, str]] = []
     for canonical, aliases in _transaction_category_catalogue(registry).items():
-        candidates = [canonical, *(aliases if isinstance(aliases, list) else [])]
+        # Categories with no customer-facing aliases are selected only through
+        # their registered semantic concept, never by matching an internal
+        # identifier that may also be an ordinary verb.
+        candidates = [canonical, *aliases] if isinstance(aliases, list) and aliases else []
         seen: set[str] = set()
         for alias in candidates:
             phrase = str(alias or "").strip()
@@ -828,9 +998,147 @@ def validate_registry_consistency(registry: Mapping[str, Any] | None = None) -> 
             f"{presentation_id} contains an invalid context mapping",
         )
 
+    semantic_concepts = registry.get("semantic_concepts", {})
+    require(isinstance(semantic_concepts, dict), "semantic_concepts must be an object")
+    for concept_id, concept in semantic_concepts.items():
+        require(
+            isinstance(concept_id, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", concept_id),
+            f"semantic concept has an invalid identifier: {concept_id!r}",
+        )
+        require(
+            isinstance(concept, dict) and bool(concept.get("description")),
+            f"{concept_id} is missing its description",
+        )
+        priority = concept.get("priority")
+        require(
+            isinstance(priority, int) and priority >= 0, f"{concept_id} has an invalid priority"
+        )
+        matching = concept.get("match", {})
+        require(isinstance(matching, dict), f"{concept_id}.match must be an object")
+        groups = matching.get("all_of", [])
+        exclusions = matching.get("none_of", [])
+        require(
+            isinstance(groups, list) and bool(groups),
+            f"{concept_id}.match.all_of must contain groups",
+        )
+        for group in groups:
+            require(
+                isinstance(group, list)
+                and bool(group)
+                and all(isinstance(term, str) and term.strip() for term in group),
+                f"{concept_id}.match.all_of contains an invalid phrase group",
+            )
+        normalized_groups = [
+            [_normalise_registered_phrase(term) for term in group] for group in groups
+        ]
+        for group_index, normalized_group in enumerate(normalized_groups):
+            require(
+                all(normalized_group) and len(normalized_group) == len(set(normalized_group)),
+                f"{concept_id}.match.all_of group {group_index} contains duplicate or empty normalized phrases",
+            )
+            for previous_index, previous_group in enumerate(normalized_groups[:group_index]):
+                # Every all_of group represents an independent evidence
+                # dimension. A phrase in one group must not also satisfy a
+                # different group by exact or whole-phrase containment; that
+                # would let a single word (for example, "salary") satisfy an
+                # entire multi-part concept.
+                overlapping = [
+                    (left, right)
+                    for left in previous_group
+                    for right in normalized_group
+                    if left
+                    and right
+                    and (
+                        left == right or f" {left} " in f" {right} " or f" {right} " in f" {left} "
+                    )
+                ]
+                require(
+                    not overlapping,
+                    f"{concept_id}.match.all_of groups {previous_index} and {group_index} are not independent: {overlapping!r}",
+                )
+        require(
+            isinstance(exclusions, list)
+            and all(isinstance(term, str) and term.strip() for term in exclusions),
+            f"{concept_id}.match.none_of must contain non-empty phrases",
+        )
+        normalized_exclusions = [_normalise_registered_phrase(term) for term in exclusions]
+        require(
+            all(normalized_exclusions)
+            and len(normalized_exclusions) == len(set(normalized_exclusions)),
+            f"{concept_id}.match.none_of contains duplicate or empty normalized phrases",
+        )
+        all_group_terms = {term for group in normalized_groups for term in group}
+        self_exclusions = sorted(all_group_terms.intersection(normalized_exclusions))
+        require(
+            not self_exclusions,
+            f"{concept_id}.match.none_of vetoes its own required evidence: {self_exclusions!r}",
+        )
+        routes = concept.get("routes", {})
+        require(
+            isinstance(routes, dict) and bool(routes),
+            f"{concept_id} must declare at least one intent route",
+        )
+        for routed_intent_id, route in routes.items():
+            require(
+                routed_intent_id in intents,
+                f"{concept_id} routes to unknown intent {routed_intent_id}",
+            )
+            require(
+                isinstance(route, dict),
+                f"{concept_id} route for {routed_intent_id} must be an object",
+            )
+            require(
+                isinstance(route.get("score"), int) and route["score"] >= 1000,
+                f"{concept_id} route score must be strong exact evidence",
+            )
+            route_slots = route.get("slots", {})
+            require(isinstance(route_slots, dict), f"{concept_id} route slots must be an object")
+            routed_intent = intents[routed_intent_id]
+            routed_discovery = routed_intent.get("semantic_discovery", {})
+            routed_concepts = routed_discovery.get("concepts", [])
+            require(
+                isinstance(routed_concepts, list) and concept_id in routed_concepts,
+                f"{concept_id} routes to {routed_intent_id} without a reverse discovery reference",
+            )
+            route_plan = routed_intent.get("execution_plan", {})
+            route_semantics = route_plan.get("semantic_inputs", {})
+            for field_name, value in route_slots.items():
+                field_spec = (
+                    route_semantics.get(field_name, {}) if isinstance(route_semantics, dict) else {}
+                )
+                require(
+                    isinstance(field_spec, dict),
+                    f"{concept_id} routes undeclared semantic field {routed_intent_id}.{field_name}",
+                )
+                require(
+                    value in field_spec.get("allowed_values", []),
+                    f"{concept_id} maps an unsupported value to {routed_intent_id}.{field_name}",
+                )
+
     for intent_id, intent in intents.items():
         require(bool(intent.get("version")), f"{intent_id} is missing a version")
         recognition = intent.get("recognition", {})
+        excluded_concepts = recognition.get("exclude_concepts", [])
+        require(
+            isinstance(excluded_concepts, list)
+            and len(excluded_concepts) == len(set(excluded_concepts)),
+            f"{intent_id} excluded semantic concepts must be a unique list",
+        )
+        for concept_id in excluded_concepts:
+            concept = semantic_concepts.get(concept_id)
+            require(
+                isinstance(concept, dict),
+                f"{intent_id} excludes unknown semantic concept {concept_id}",
+            )
+            routed_intents = set(concept.get("routes", {}))
+            require(
+                intent_id not in routed_intents,
+                f"{intent_id} excludes semantic concept {concept_id} while that concept also routes to the same intent",
+            )
+            require(
+                bool(routed_intents),
+                f"{intent_id} exclusion {concept_id} has no alternative intent route",
+            )
         mode = recognition.get("mode")
         require(
             mode in {"deterministic", "agent_assisted"},
@@ -862,6 +1170,21 @@ def validate_registry_consistency(registry: Mapping[str, Any] | None = None) -> 
                 isinstance(semantic_discovery.get("auto_resolve", False), bool),
                 f"{intent_id} auto_resolve must be boolean",
             )
+            concept_refs = semantic_discovery.get("concepts", [])
+            require(
+                isinstance(concept_refs, list) and len(concept_refs) == len(set(concept_refs)),
+                f"{intent_id} semantic concept references must be a unique list",
+            )
+            for concept_id in concept_refs:
+                concept = semantic_concepts.get(concept_id)
+                require(
+                    isinstance(concept, dict),
+                    f"{intent_id} references unknown semantic concept {concept_id}",
+                )
+                require(
+                    intent_id in concept.get("routes", {}),
+                    f"{intent_id} references concept {concept_id} without a matching route",
+                )
             if semantic_discovery.get("auto_resolve"):
                 auto_capability_ids = [
                     intent.get("execution_plan", {}).get("capability"),

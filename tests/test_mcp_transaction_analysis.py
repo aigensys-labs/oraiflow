@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import importlib
 import sys
 import types
@@ -110,6 +112,42 @@ def test_calendar_periods_use_business_timezone_and_inclusive_customer_dates(mon
     assert start_date == "2026-10-01"
     assert end_date == "2026-10-31"
     assert end.isoformat().startswith("2026-11-01T00:00:00")
+
+
+def test_last_365_days_is_a_rolling_window_including_the_current_business_day(monkeypatch):
+    module = _load_mcp_module(monkeypatch)
+    now = datetime(2026, 12, 3, 15, 0, tzinfo=ZoneInfo("Europe/Prague"))
+    start, end, start_date, end_date, tz = module._transaction_analysis_period_bounds(
+        "last_365_days",
+        now=now,
+        timezone_name="Europe/Prague",
+    )
+    assert (start_date, end_date) == ("2025-12-04", "2026-12-03")
+    assert start.isoformat().startswith("2025-12-04T00:00:00")
+    assert end.isoformat().startswith("2026-12-04T00:00:00")
+    assert tz == "Europe/Prague"
+
+
+def test_last_calendar_year_uses_previous_complete_calendar_year(monkeypatch):
+    module = _load_mcp_module(monkeypatch)
+    now = datetime(2026, 12, 3, 15, 0, tzinfo=ZoneInfo("Europe/Prague"))
+    start, end, start_date, end_date, tz = module._transaction_analysis_period_bounds(
+        "last_calendar_year",
+        now=now,
+        timezone_name="Europe/Prague",
+    )
+    assert (start_date, end_date) == ("2025-01-01", "2025-12-31")
+    assert start.isoformat().startswith("2025-01-01T00:00:00")
+    assert end.isoformat().startswith("2026-01-01T00:00:00")
+    assert tz == "Europe/Prague"
+
+    leap_year_now = datetime(2025, 2, 28, 12, 0, tzinfo=ZoneInfo("Europe/Prague"))
+    _start, _end, start_date, end_date, _tz = module._transaction_analysis_period_bounds(
+        "last_calendar_year",
+        now=leap_year_now,
+        timezone_name="Europe/Prague",
+    )
+    assert (start_date, end_date) == ("2024-01-01", "2024-12-31")
 
 
 def test_this_week_and_last_60_days_use_distinct_customer_local_date_windows(monkeypatch):
@@ -260,6 +298,43 @@ def test_analysis_tool_accepts_new_registered_periods(monkeypatch, period):
     )
 
 
+def test_historical_sent_money_analysis_includes_transfer_category_outflows(monkeypatch):
+    module = _load_mcp_module(monkeypatch)
+    connection = _Connection(
+        summary_rows=[
+            {
+                "currency": "EUR",
+                "transaction_count": 1,
+                "sum_minor": 15000,
+                "average_minor": 15000,
+            }
+        ],
+        group_rows=[],
+        detail_rows=[],
+    )
+    monkeypatch.setattr(module, "get_mcp_engine", lambda: _Engine(connection))
+    monkeypatch.setattr(
+        module,
+        "_require_mcp_capability",
+        lambda _cap: SimpleNamespace(subject="cust-a", tenant_id="tenant-a"),
+    )
+    import json
+
+    envelope = json.loads(
+        module.analyze_customer_transactions(
+            period="last_30_days",
+            flow="outflows",
+            include_transfers=True,
+        )
+    )
+    assert envelope["outcome"] == "SUCCESS"
+    assert envelope["data"]["flow"] == "outflows"
+    assert envelope["data"]["include_transfers"] is True
+    assert "t.amount_minor < 0" in connection.calls[0][0]
+    assert "UPPER(COALESCE(t.category, '')) <> 'TRANSFER'" not in connection.calls[0][0]
+    assert connection.calls[0][1]["include_transfers"] is True
+
+
 def test_received_money_analysis_uses_positive_amount_predicate_and_period(monkeypatch):
     module = _load_mcp_module(monkeypatch)
     connection = _Connection(
@@ -341,6 +416,49 @@ def test_recurring_inflow_screen_does_not_accept_an_outflow_query(monkeypatch):
     )
     assert envelope["outcome"] == "REJECTED"
     assert envelope["error"]["code"] == "INCOMPATIBLE_ANALYSIS_FILTERS"
+
+
+def test_net_cash_flow_rejects_one_sided_flow_override(monkeypatch):
+    module = _load_mcp_module(monkeypatch)
+    monkeypatch.setattr(
+        module,
+        "_require_mcp_capability",
+        lambda _cap: SimpleNamespace(subject="cust-a", tenant_id="tenant-a"),
+    )
+    envelope = json.loads(
+        module.analyze_customer_transactions(
+            analysis_mode="net_cash_flow",
+            flow="inflows",
+        )
+    )
+    assert envelope["outcome"] == "REJECTED"
+    assert envelope["error"]["code"] == "INCOMPATIBLE_ANALYSIS_FILTERS"
+
+
+def test_net_cash_flow_uses_signed_all_direction_query_and_excludes_transfers_by_default(
+    monkeypatch,
+):
+    module = _load_mcp_module(monkeypatch)
+    connection = _Connection(
+        summary_rows=[
+            {"currency": "EUR", "transaction_count": 2, "sum_minor": 5000, "average_minor": 2500}
+        ],
+        group_rows=[],
+        detail_rows=[],
+    )
+    monkeypatch.setattr(module, "get_mcp_engine", lambda: _Engine(connection))
+    monkeypatch.setattr(
+        module,
+        "_require_mcp_capability",
+        lambda _cap: SimpleNamespace(subject="cust-a", tenant_id="tenant-a"),
+    )
+    envelope = json.loads(module.analyze_customer_transactions(analysis_mode="net_cash_flow"))
+    assert envelope["outcome"] == "SUCCESS"
+    assert envelope["data"]["flow"] == "all"
+    assert envelope["data"]["include_transfers"] is False
+    assert "UPPER(COALESCE(t.category, '')) <> 'TRANSFER'" in connection.calls[0][0]
+    assert "t.amount_minor > 0" not in connection.calls[0][0]
+    assert "t.amount_minor < 0" not in connection.calls[0][0]
 
 
 def test_this_month_ends_after_current_local_day_not_at_next_month(monkeypatch):
@@ -559,3 +677,38 @@ def test_category_filter_rejects_unregistered_alias_without_querying_database(mo
     assert envelope["outcome"] == "REJECTED"
     assert envelope["error"]["code"] == "INVALID_CATEGORY"
     assert connection.calls == []
+
+
+def test_send_money_analysis_filters_only_transfer_category_rows(monkeypatch):
+    module = _load_mcp_module(monkeypatch)
+    connection = _Connection(
+        summary_rows=[
+            {
+                "currency": "EUR",
+                "transaction_count": 1,
+                "sum_minor": 15000,
+                "average_minor": 15000,
+            }
+        ],
+        group_rows=[],
+        detail_rows=[],
+    )
+    monkeypatch.setattr(module, "get_mcp_engine", lambda: _Engine(connection))
+    monkeypatch.setattr(
+        module,
+        "_require_mcp_capability",
+        lambda _cap: SimpleNamespace(subject="cust-a", tenant_id="tenant-a"),
+    )
+    envelope = json.loads(
+        module.analyze_customer_transactions(
+            period="last_30_days",
+            flow="outflows",
+            include_transfers=True,
+            category_query="TRANSFER",
+        )
+    )
+    assert envelope["outcome"] == "SUCCESS"
+    assert envelope["data"]["category_query"] == "TRANSFER"
+    assert "UPPER(TRIM(COALESCE(t.category, ''))) = :category_query" in connection.calls[0][0]
+    assert connection.calls[0][1]["category_query"] == "TRANSFER"
+    assert "UPPER(COALESCE(t.category, '')) <> 'TRANSFER'" not in connection.calls[0][0]

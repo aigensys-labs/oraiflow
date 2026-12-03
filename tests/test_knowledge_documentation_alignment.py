@@ -70,9 +70,77 @@ def test_context_resolution_docs_cover_every_registered_profile():
         (ROOT / "shared/contracts/decision_routing.json").read_text(encoding="utf-8")
     )
     docs = (ROOT / "docs/CONVERSATION-RESOLUTION.md").read_text(encoding="utf-8")
+    policy_docs = (ROOT / "docs/DECISION-ROUTING-POLICY.md").read_text(encoding="utf-8")
     profiles = {item["profile_id"] for item in policy["conversation_resolution"]["profiles"]}
     assert profiles
     for profile_id in profiles:
         assert f"`{profile_id}`" in docs
+        assert f"`{profile_id}`" in policy_docs
     assert "NEEDS_INTERPRETATION" in docs
     assert "existing structured" in docs.casefold()
+
+
+def test_public_documentation_registry_version_matches_the_canonical_contract():
+    registry = json.loads((ROOT / "shared/contracts/registry.json").read_text(encoding="utf-8"))
+    expected = f"`{registry['registry_version']}`"
+    for relative_path in (
+        "docs/TRANSACTION-ANALYSIS-CAPABILITY.md",
+        "docs/INTERPRETATION-ASSESSMENT.md",
+        "docs/INTERPRETATION-AND-CONTRACT-FLOW.md",
+    ):
+        documentation = (ROOT / relative_path).read_text(encoding="utf-8")
+        assert expected in documentation, relative_path
+
+
+def test_public_routing_documentation_matches_the_canonical_policy_revision():
+    policy = json.loads(
+        (ROOT / "shared/contracts/decision_routing.json").read_text(encoding="utf-8")
+    )
+    expected = f"revision `{policy['revision']}`"
+    for relative_path in (
+        "docs/DECISION-ROUTING-POLICY.md",
+        "docs/CONVERSATION-RESOLUTION.md",
+    ):
+        documentation = (ROOT / relative_path).read_text(encoding="utf-8")
+        assert expected in documentation, relative_path
+
+
+def test_public_routing_priority_table_matches_the_canonical_decision_policy():
+    policy = json.loads(
+        (ROOT / "shared/contracts/decision_routing.json").read_text(encoding="utf-8")
+    )
+    documentation = (ROOT / "docs/INTERPRETATION-AND-CONTRACT-FLOW.md").read_text(encoding="utf-8")
+    for route in policy["pre_assessment_routes"]:
+        expected = f"| {route['priority']} | `{route['id']}` |"
+        assert expected in documentation, route["id"]
+
+
+def test_loan_documentation_matches_factual_schedule_read_behavior():
+    documentation = (ROOT / "docs/LOAN-ACCOUNT.md").read_text(encoding="utf-8").casefold()
+    assert "`loan_information`" in documentation
+    assert "`banking.loans.overview`" in documentation
+    assert "earliest scheduled installment" in documentation
+    assert "after the current business date" in documentation
+    assert "payment tracking as `not_tracked`" in documentation
+    assert "factual schedule request should not be replaced" in documentation
+
+
+def test_financial_analysis_documentation_matches_registered_event_and_period_contracts():
+    registry = json.loads((ROOT / "shared/contracts/registry.json").read_text(encoding="utf-8"))
+    analysis = registry["intents"]["TRANSACTION_ANALYSIS"]["execution_plan"]
+    periods = analysis["semantic_inputs"]["period"]["allowed_values"]
+    concepts = set(registry["semantic_concepts"])
+    transaction_docs = (ROOT / "docs/TRANSACTION-ANALYSIS-CAPABILITY.md").read_text(
+        encoding="utf-8"
+    )
+    concept_docs = (ROOT / "docs/SEMANTIC-CONCEPTS.md").read_text(encoding="utf-8")
+    flow_docs = (ROOT / "docs/INTERPRETATION-AND-CONTRACT-FLOW.md").read_text(encoding="utf-8")
+    assert "last_calendar_year" in periods
+    assert "last_calendar_year" in transaction_docs
+    assert "previous complete calendar year" in transaction_docs
+    assert "rolling 365-day window" in transaction_docs
+    assert "FINANCIAL_OUTGOING_ACTIVITY" in concepts
+    assert "FINANCIAL_OUTGOING_ACTIVITY" in concept_docs
+    assert "inflows" in flow_docs and "outflows" in flow_docs
+    assert "before any capability" in flow_docs.casefold()
+    assert "customer-authored" in transaction_docs.casefold()

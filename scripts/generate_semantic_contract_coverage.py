@@ -71,6 +71,22 @@ def render_semantic_coverage(registry: dict[str, Any]) -> str:
             )
         )
 
+    concepts = registry.get("semantic_concepts") or {}
+    concept_rows: list[str] = []
+    for concept_id, concept in concepts.items():
+        if not isinstance(concept, dict):
+            continue
+        for intent_id, route in (concept.get("routes") or {}).items():
+            if not isinstance(route, dict):
+                continue
+            slot_values = route.get("slots") or {}
+            fields = ", ".join(f"`{key}={value}`" for key, value in slot_values.items()) or "—"
+            concept_rows.append(
+                f"| `{_escape_cell(concept_id)}` | "
+                f"{_escape_cell(concept.get('description'))} | "
+                f"`{_escape_cell(intent_id)}` | {fields} |"
+            )
+
     total = len(intents)
     percentage = (100 * with_semantics / total) if total else 0
     lines = [
@@ -103,6 +119,37 @@ def render_semantic_coverage(registry: dict[str, Any]) -> str:
         ),
         "|---|---|---|---|---|---|---|---|---|---|",
         *rows,
+        "",
+        "## Shared semantic concepts",
+        "",
+        (
+            "The registry also declares reusable `semantic_concepts`. A concept is a "
+            "compositional language contract: every `all_of` phrase group must match at "
+            "least one registered alternative, and every group represents an independent "
+            "evidence dimension. Phrase duplicates or whole-phrase containment across "
+            "groups are rejected, so one lexical span cannot satisfy two conditions. Any "
+            "`none_of` phrase vetoes the match. Each matched concept can route to one or "
+            "more registered intents and provide candidate semantic slot values."
+        ),
+        "",
+        (
+            "The runtime uses this shared definition for discovery and slot-evidence repair. "
+            "Concept matches are interpretation evidence, not execution authority. Registry "
+            "validation enforces both directions of the concept-to-intent reference, validates "
+            "routed slot values against the target intent's allowed values, and rejects "
+            "stale or one-sided routes."
+        ),
+        "",
+        (
+            "The deterministic transaction fast path also checks for incompatible concept "
+            "slot values. If one customer message selects both incoming and outgoing activity, "
+            "it does not silently select one direction or fill the conflict with a default; "
+            "the message proceeds to contextual interpretation."
+        ),
+        "",
+        "| Concept | Meaning | Routed intent | Candidate semantic fields |",
+        "|---|---|---|---|",
+        *concept_rows,
         "",
         "## Recommended enrichment order",
         "",

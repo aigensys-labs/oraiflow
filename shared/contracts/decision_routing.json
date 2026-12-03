@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "policy_id": "oraiflow.default",
-  "revision": 3,
+  "revision": 5,
   "description": "Human-configurable routing and contextual-resolution policy. OCCF remains authoritative for intent, capability, schema, presentation and authority contracts.",
   "pre_assessment_routes": [
     {
@@ -26,6 +26,13 @@
       "purpose": "Answer workspace-purpose and application-guide questions from registered workspace metadata."
     },
     {
+      "id": "canonical_read_fast_path",
+      "priority": 86,
+      "enabled": true,
+      "handler": "canonical_read",
+      "purpose": "Resolve an unambiguous registered factual read before general Academy education; OCCF remains the authority for the read."
+    },
+    {
       "id": "academy_general_education",
       "priority": 85,
       "enabled": true,
@@ -38,13 +45,6 @@
       "enabled": true,
       "handler": "connector_failure",
       "purpose": "Preserve an actual connector failure as the outcome for the current turn."
-    },
-    {
-      "id": "canonical_read_fast_path",
-      "priority": 75,
-      "enabled": true,
-      "handler": "canonical_read",
-      "purpose": "Execute an unambiguous registered read through its OCCF plan without an interpretation call."
     },
     {
       "id": "assistant_capability_guide",
@@ -296,6 +296,28 @@
         "model_context_fields": [
           "topic_id",
           "article_id"
+        ]
+      },
+      {
+        "profile_id": "recent_result",
+        "context_types": [
+          "active_topic"
+        ],
+        "deterministic_strategies": [],
+        "allowed_deterministic_actions": [],
+        "allowed_llm_actions": [
+          "CONTINUE_CONTEXT",
+          "MODIFY_CONTEXT",
+          "NEW_REQUEST",
+          "CHANGE_TOPIC",
+          "ASK_CLARIFICATION"
+        ],
+        "model_context_fields": [
+          "intent_id",
+          "previous_question",
+          "slots",
+          "entities",
+          "result_outcome"
         ]
       }
     ]

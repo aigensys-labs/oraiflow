@@ -18,6 +18,7 @@ import { auditDetailEntries } from './audit-details.js'
 import { KNOWLEDGE_CATALOGUE } from './generated/knowledge.js'
 import { filterKnowledgeArticles, parseKnowledgeArticleLink } from './knowledge-ui.js'
 import { getMessageRevealState, saveMessageRevealState } from './message-stream-state.js'
+import { buildCashFlowSeries } from './cash-flow.js'
 import './styles.css'
 import { HERO_ARTWORK_OPTIONS, DEMO_DISCLOSURE_TITLE, DEMO_DISCLOSURE_TEXT } from './demo-presentation.js'
 
@@ -703,40 +704,67 @@ function CopilotAssistantPanel({ tall = false, agent, isReady, copilotkit, sugge
   </section>
 }
 
-function BalanceTrend({ account, transactions, allAccounts }) {
+function CashFlowTrend({ account, transactions, allAccounts, businessTimezone }) {
   const [range, setRange] = useState(7)
-  const selected = account ? [account] : allAccounts
-  const values = useMemo(() => {
-    const now = new Date()
-    const perAccount = selected.map((acc) => {
-      const rows = transactions.filter((t) => t.account_id === acc.account_id)
-      const current = Number(acc.balance_minor) || 0
-      return Array.from({ length: range }, (_, index) => {
-        const offset = range - 1 - index
-        const day = new Date(now); day.setHours(0, 0, 0, 0); day.setDate(day.getDate() - offset)
-        const next = new Date(day); next.setDate(next.getDate() + 1)
-        const later = rows.filter((t) => new Date(t.occurred_at) >= next).reduce((sum, t) => sum + Number(t.amount_minor || 0), 0)
-        return current - later
-      })
-    })
-    return Array.from({ length: range }, (_, i) => perAccount.reduce((sum, series) => sum + (series[i] || 0), 0))
-  }, [selected, transactions, range])
-  const currentBalance = account ? Number(account.balance_minor) : allAccounts.reduce((sum, a) => sum + Number(a.balance_minor || 0), 0)
+  const cashFlow = useMemo(() => buildCashFlowSeries({
+    transactions,
+    accounts: account ? [account] : (allAccounts || []),
+    rangeDays: range,
+    timeZone: businessTimezone,
+  }), [account, allAccounts, transactions, range, businessTimezone])
+  const currencies = cashFlow.series.length ? cashFlow.series : (account?.currency ? [{
+    currency: account.currency,
+    daily: Array.from({ length: range }, (_, index) => ({
+      date: '', label: '', inflowMinor: 0, outflowMinor: 0, transactionCount: 0,
+    })),
+    totalInflowMinor: 0,
+    totalOutflowMinor: 0,
+    netMinor: 0,
+    transactionCount: 0,
+  }] : [])
   const width = 640, height = 170, pad = 14
-  const min = Math.min(...values, 0), max = Math.max(...values, 1), span = Math.max(1, max - min)
-  const coords = values.map((value, i) => [pad + i * (width - 2 * pad) / Math.max(1, values.length - 1), height - pad - ((value - min) / span) * (height - 2 * pad)])
-  const line = coords.map(([x, y], i) => `${i ? 'L' : 'M'} ${x} ${y}`).join(' ')
-  const area = `${line} L ${width-pad} ${height-pad} L ${pad} ${height-pad} Z`
   return <section className="panel-card balance-card">
-    <div className="panel-head balance-head"><div><div className="eyebrow">BALANCE HISTORY</div><h3>{account?.account_name || 'All accounts'}</h3><small>Transaction-derived estimate · current ledger balance anchor</small></div><div className="range-switch">{[7, 14, 30].map((n) => <button key={n} className={range === n ? 'active' : ''} onClick={() => setRange(n)}>{n}D</button>)}</div></div>
-    <div className="balance-total">{fmtMoney(currentBalance, account?.currency || 'EUR')}<span>Current balance</span></div>
-    <div className={`balance-chart ${values.some((value) => value !== values[0]) ? '' : 'balance-chart-empty'}`}>
-      {values.some((value) => value !== values[0]) ? <>
-        <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Estimated balance trend"><defs><linearGradient id="balanceFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#58d5df" stopOpacity=".32"/><stop offset="100%" stopColor="#58d5df" stopOpacity="0"/></linearGradient></defs>{[.25,.5,.75].map((v) => <line key={v} x1={pad} x2={width-pad} y1={height*v} y2={height*v} stroke="rgba(150,190,220,.12)" strokeDasharray="4 6"/>)}<path d={area} fill="url(#balanceFill)"/><path d={line} fill="none" stroke="#67dce5" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/>{coords.length > 0 && <circle cx={coords.at(-1)[0]} cy={coords.at(-1)[1]} r="5" fill="#8bf0ee" stroke="#0c2035" strokeWidth="3"/>}</svg>
-        <div className="chart-axis"><span>{range} days ago</span><span>Today</span></div>
-      </> : <div className="balance-chart-empty-state"><TrendingUp size={18}/><strong>No balance movement in this period</strong><span>There are no booked transactions to plot for the selected range.</span></div>}
+    <div className="panel-head balance-head"><div><div className="eyebrow">CASH FLOW ACTIVITY</div><h3>{account?.account_name || 'All accounts'}</h3><small>Booked movements · {cashFlow.startLabel} – {cashFlow.endLabel}</small></div><div className="range-switch">{[7, 14, 30].map((n) => <button key={n} className={range === n ? 'active' : ''} onClick={() => setRange(n)}>{n}D</button>)}</div></div>
+    <div className="cashflow-series-list">
+      {currencies.length ? currencies.map((item) => {
+        const maximum = Math.max(1, ...item.daily.flatMap((day) => [day.inflowMinor, day.outflowMinor]))
+        const groupWidth = (width - 2 * pad) / range
+        const barWidth = Math.max(2, Math.min(9, groupWidth * 0.28))
+        const baseline = height - pad
+        const barHeight = (value) => value > 0 ? Math.max(1, (value / maximum) * (height - 2 * pad)) : 0
+        const hasActivity = item.transactionCount > 0
+        const netLabel = item.netMinor > 0 ? 'Net inflow' : item.netMinor < 0 ? 'Net outflow' : 'Net'
+        return <div className="cashflow-currency" key={item.currency}>
+          <div className="cashflow-summary">
+            <div><small>Money in</small><strong>{fmtMoney(item.totalInflowMinor, item.currency)}</strong></div>
+            <div><small>Money out</small><strong>{fmtMoney(item.totalOutflowMinor, item.currency)}</strong></div>
+            <div><small>{netLabel}</small><strong>{fmtMoney(Math.abs(item.netMinor), item.currency)}</strong></div>
+            <div><small>Transactions</small><strong>{item.transactionCount}</strong></div>
+          </div>
+          <div className="balance-chart">
+            {hasActivity ? <>
+              <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${item.currency} daily money in and money out`}>
+                {[0.25, 0.5, 0.75].map((value) => <line key={value} x1={pad} x2={width - pad} y1={height * value} y2={height * value} stroke="rgba(150,190,220,.12)" strokeDasharray="4 6"/>)}
+                {item.daily.map((day, index) => {
+                  const center = pad + index * groupWidth + groupWidth / 2
+                  const inflowHeight = barHeight(day.inflowMinor)
+                  const outflowHeight = barHeight(day.outflowMinor)
+                  const xIn = center - barWidth - 1
+                  const xOut = center + 1
+                  return <g key={day.date}>
+                    {inflowHeight > 0 && <rect x={xIn} y={baseline - inflowHeight} width={barWidth} height={inflowHeight} rx="2" fill="#58d5df"><title>{`${day.label}: money in ${fmtMoney(day.inflowMinor, item.currency)}`}</title></rect>}
+                    {outflowHeight > 0 && <rect x={xOut} y={baseline - outflowHeight} width={barWidth} height={outflowHeight} rx="2" fill="#efa36f"><title>{`${day.label}: money out ${fmtMoney(day.outflowMinor, item.currency)}`}</title></rect>}
+                  </g>
+                })}
+              </svg>
+              <div className="cashflow-legend"><span><i className="cashflow-in"/>Money in</span><span><i className="cashflow-out"/>Money out</span></div>
+            </> : <div className="balance-chart-empty-state"><TrendingUp size={18}/><strong>No booked activity in this period</strong><span>No booked transactions were recorded between {cashFlow.startLabel} and {cashFlow.endLabel}.</span></div>}
+          </div>
+        </div>
+      }) : <div className="balance-chart-empty-state"><TrendingUp size={18}/><strong>No booked activity in this period</strong><span>No booked transactions were recorded between {cashFlow.startLabel} and {cashFlow.endLabel}.</span></div>}
     </div>
-    <div className="chart-note"><span className="online-dot"/> Based on booked transactions; unavailable history is not fabricated.</div>
+    <div className="chart-axis cashflow-axis"><span>{cashFlow.startLabel}</span><span>{cashFlow.endLabel} · Today</span></div>
+    <div className="chart-note"><span className="online-dot"/> Rolling calendar days · booked transactions only · currencies shown separately.</div>
   </section>
 }
 
@@ -815,13 +843,13 @@ function OverviewPage({ overview, loans = [], financialHealth, transactions, con
         </button>)}</div>
         <div className="account-foot"><span><LockKeyhole size={13} /> Read through MCP capabilities</span><span className="tiny-pulse" /></div>
       </section>
-      <div className="dashboard-tile dashboard-everyday"><BalanceTrend account={accounts.find(a => a.account_id === 'acc-001') || null} transactions={transactions} allAccounts={accounts}/></div>
+      <div className="dashboard-tile dashboard-everyday"><CashFlowTrend account={accounts.find(a => a.account_id === 'acc-001') || null} transactions={transactions} allAccounts={accounts} businessTimezone={config?.business_timezone}/></div>
       <section className="panel-card activity-card dashboard-tile">
         <div className="panel-head"><div><div className="eyebrow">THE LATEST</div><h3>Recent activity</h3></div><button className="icon-button small" onClick={onRefresh} title="Refresh activity"><RefreshCw size={15} /></button></div>
         <div className="activity-list">{transactions.slice(0, 4).map((txn) => <ActivityRow txn={txn} key={txn.transaction_id} />)}</div>
         <div className="activity-footer"><button onClick={() => onNavigate('Activity')}>All transactions <ArrowRight size={14} /></button></div>
       </section>
-      <div className="dashboard-tile dashboard-savings"><BalanceTrend account={accounts.find(a => a.account_id === 'acc-002') || null} transactions={transactions} allAccounts={accounts}/></div>
+      <div className="dashboard-tile dashboard-savings"><CashFlowTrend account={null} transactions={transactions} allAccounts={accounts} businessTimezone={config?.business_timezone}/></div>
     </div>
     <WorkspaceFooter providerLabel={providerLabel} />
   </>
@@ -1041,7 +1069,7 @@ function PaymentsPage({ transfers, accounts, onNewTransfer, onRefresh, page, onP
   </>
 }
 
-function ActivityPage({ transactions, accounts, selectedAccountId, onSelectAccount, onRefresh, page, onPageChange }) {
+function ActivityPage({ transactions, accounts, selectedAccountId, onSelectAccount, onRefresh, page, onPageChange, businessTimezone }) {
   const pageSize = 10
   const visibleTransactions = transactions.filter(txn => !selectedAccountId || txn.account_id === selectedAccountId)
   const pageTransactions = visibleTransactions.slice(page * pageSize, (page + 1) * pageSize)
@@ -1049,7 +1077,7 @@ function ActivityPage({ transactions, accounts, selectedAccountId, onSelectAccou
   return <>
     <PageIntro workspaceId="Activity" eyebrow="ACCOUNT ACTIVITY" title="Activity" description="A searchable view of booked transactions across your demo accounts." action={<button className="secondary-button" onClick={onRefresh}><RefreshCw size={15} /> Refresh</button>} />
     <div className="activity-filter-bar"><label htmlFor="activity-account-filter">Account view</label><select id="activity-account-filter" value={selectedAccountId||"all"} onChange={e=>{onSelectAccount(e.target.value==="all"?null:e.target.value);onPageChange(0)}}><option value="all">All accounts</option>{accounts.map(a=><option key={a.account_id} value={a.account_id}>{a.account_name}</option>)}</select><span className="status-chip">{visibleTransactions.length} records</span></div>
-    <BalanceTrend account={accounts.find(a => a.account_id === selectedAccountId) || null} transactions={transactions} allAccounts={accounts}/>
+    <CashFlowTrend account={accounts.find(a => a.account_id === selectedAccountId) || null} transactions={transactions} allAccounts={accounts} businessTimezone={businessTimezone}/>
     <section className="workspace-card">
       <div className="workspace-card-head"><div><h2>{selectedName || "All account transactions"}</h2><p>Newly settled transfers are added to this history.</p></div></div>
       {visibleTransactions.length ? <><div className="data-table-wrap"><table className="data-table"><thead><tr><th>Description</th><th>Account</th><th>Category</th><th>Date</th><th>Status</th><th className="align-right">Amount</th></tr></thead><tbody>
@@ -1655,7 +1683,7 @@ function App() {
   } else if (activeNav === 'Cards') {
     content = <CardsPage displayName={profile?.display_name || 'Alex Morgan'} />
   } else if (activeNav === 'Activity') {
-    content = <ActivityPage transactions={transactions} accounts={accounts} selectedAccountId={selectedAccountId} onSelectAccount={setSelectedAccountId} onRefresh={refresh} page={activityPage} onPageChange={setActivityPage} />
+    content = <ActivityPage transactions={transactions} accounts={accounts} selectedAccountId={selectedAccountId} onSelectAccount={setSelectedAccountId} onRefresh={refresh} page={activityPage} onPageChange={setActivityPage} businessTimezone={config?.business_timezone} />
   } else if (activeNav === 'AI assistant') {
     content = <AssistantPage agent={agent} isReady={isReady} copilotkit={copilotkit}/>
   } else if (activeNav === 'Controls & audit') {

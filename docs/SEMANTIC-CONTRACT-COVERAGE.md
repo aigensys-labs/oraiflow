@@ -26,6 +26,22 @@ A missing `semantic_inputs` entry does not automatically mean an intent is unsup
 | `ACADEMY_EDUCATION` | agent_assisted | registered_resource | — | — | — | — | — | — | `—` |
 | `WORKSPACE_INFORMATION` | agent_assisted | registered_resource | — | — | — | — | — | — | `—` |
 
+## Shared semantic concepts
+
+The registry also declares reusable `semantic_concepts`. A concept is a compositional language contract: every `all_of` phrase group must match at least one registered alternative, and every group represents an independent evidence dimension. Phrase duplicates or whole-phrase containment across groups are rejected, so one lexical span cannot satisfy two conditions. Any `none_of` phrase vetoes the match. Each matched concept can route to one or more registered intents and provide candidate semantic slot values.
+
+The runtime uses this shared definition for discovery and slot-evidence repair. Concept matches are interpretation evidence, not execution authority. Registry validation enforces both directions of the concept-to-intent reference, validates routed slot values against the target intent's allowed values, and rejects stale or one-sided routes.
+
+The deterministic transaction fast path also checks for incompatible concept slot values. If one customer message selects both incoming and outgoing activity, it does not silently select one direction or fill the conflict with a default; the message proceeds to contextual interpretation.
+
+| Concept | Meaning | Routed intent | Candidate semantic fields |
+|---|---|---|---|
+| `FINANCIAL_INCOMING_ACTIVITY` | A question about money received or earned, routed to read-only transaction analysis. | `TRANSACTION_ANALYSIS` | `flow=inflows` |
+| `FINANCIAL_RECURRING_INCOME` | A question about the customer's recorded salary, payroll or other recurring-income pattern. | `TRANSACTION_ANALYSIS` | `flow=inflows`, `analysis_mode=recurring_inflows` |
+| `FINANCIAL_HISTORICAL_TRANSFER` | A question about outgoing transfers already recorded in transaction history; never a new transfer instruction. | `TRANSACTION_ANALYSIS` | `flow=outflows`, `transfer_scope=category_transfers_only` |
+| `FINANCIAL_OUTGOING_ACTIVITY` | A question about spending or other outgoing cash activity already recorded in transaction history. | `TRANSACTION_ANALYSIS` | `flow=outflows` |
+| `FINANCIAL_NET_CASH_FLOW` | Personal calculation of signed booked inflows and outflows over a period. | `TRANSACTION_ANALYSIS` | `flow=all`, `analysis_mode=net_cash_flow` |
+
 ## Recommended enrichment order
 
 1. **Transfer preparation:** formalize amount, currency, beneficiary, source-account identity and source-account preference semantics. Preserve the current transfer workflow as the execution authority; semantic definitions must not grant payment authority.

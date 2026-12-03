@@ -395,3 +395,99 @@ def test_canonical_category_code_is_rendered_as_a_customer_friendly_filter_label
     )
     assert "Your transport spending" in answer
     assert "EUR 28.00" in answer
+
+
+def test_transfer_analysis_describes_recorded_description_match_without_claiming_verified_recipient():
+    answer = render_transaction_analysis_summary(
+        _result(
+            category_query="TRANSFER",
+            merchant_query="John",
+            transaction_count=1,
+            summary_by_currency=[
+                {
+                    "currency": "EUR",
+                    "transaction_count": 1,
+                    "sum_minor": 5000,
+                    "average_minor": 5000,
+                }
+            ],
+        )
+    )
+    assert "recorded outgoing transfers with descriptions containing 'John'" in answer
+    assert "EUR 50.00" in answer
+    assert "does not independently verify the recipient" in answer
+    assert "John spending" not in answer
+
+
+def test_empty_transfer_analysis_uses_transfer_language_not_generic_spending():
+    answer = render_transaction_analysis_summary(
+        _result(
+            category_query="TRANSFER",
+            merchant_query="John Mitchell",
+            transaction_count=0,
+            summary_by_currency=[],
+        )
+    )
+    assert "no booked outgoing transfers" in answer
+    assert "descriptions containing 'John Mitchell'" in answer
+    assert "spending" not in answer
+
+
+def test_net_cash_flow_renderer_labels_signed_total_and_explains_transfer_exclusion():
+    answer = render_transaction_analysis_summary(
+        _result(
+            flow="all",
+            analysis_mode="net_cash_flow",
+            summary_by_currency=[
+                {
+                    "currency": "EUR",
+                    "transaction_count": 14,
+                    "sum_minor": -19920,
+                    "average_minor": -1422,
+                },
+            ],
+            transaction_count=14,
+        )
+    )
+    assert "net cash flow" in answer.casefold()
+    assert "EUR -199.20" in answer
+    assert "categorized transfer records are excluded by default" in answer.casefold()
+
+
+def test_net_cash_flow_renderer_warns_when_categorized_transfers_are_explicitly_included():
+    answer = render_transaction_analysis_summary(
+        _result(
+            flow="all",
+            analysis_mode="net_cash_flow",
+            include_transfers=True,
+            summary_by_currency=[
+                {
+                    "currency": "EUR",
+                    "transaction_count": 2,
+                    "sum_minor": 5000,
+                    "average_minor": 2500,
+                },
+            ],
+            transaction_count=2,
+        )
+    )
+    assert "includes records categorized as transfer" in answer.casefold()
+    assert "movements between accounts" in answer.casefold()
+    assert "excluded by default" not in answer.casefold()
+
+
+def test_empty_recurring_income_result_explains_that_no_pattern_can_be_assessed():
+    answer = render_transaction_analysis_summary(
+        _result(
+            flow="inflows",
+            analysis_mode="recurring_inflows",
+            period="last_calendar_year",
+            period_start="2025-01-01",
+            period_end="2025-12-31",
+            summary_by_currency=[],
+            transaction_count=0,
+        )
+    )
+    assert "no recorded incoming-payment transactions" in answer
+    assert "can't assess a salary or recurring-income pattern" in answer
+    assert "1 Jan 2025" in answer

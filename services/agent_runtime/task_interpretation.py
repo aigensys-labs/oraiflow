@@ -13,7 +13,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from shared.contracts.registry import get_registry, match_transaction_category
+from shared.contracts.registry import (
+    get_registry,
+    match_transaction_category,
+    semantic_concept_slot_conflicts,
+    semantic_concept_slot_value,
+)
 from shared.conversation_resolution import ConversationResolutionDecision
 from services.agent_runtime.semantic_text import registered_entity_span, is_single_typo_variant
 
@@ -201,29 +206,80 @@ def _exact_source_phrase(source_text: str, phrase: str) -> str | None:
     return match.group(0) if match else None
 
 
-def _registered_semantic_match(spec: dict[str, Any], current_text: str) -> tuple[str, str] | None:
-    """Resolve only a unique longest phrase declared by the OCCF field contract."""
+def _registered_semantic_match(
+    spec: dict[str, Any],
+    current_text: str,
+    *,
+    intent_id: str | None = None,
+    field_name: str | None = None,
+    registry: dict[str, Any] | None = None,
+) -> tuple[str, str] | None:
+    """Resolve one slot from local phrases and shared semantic concepts.
+
+    Field phrases remain useful for highly specific selectors. Cross-intent
+    financial concepts provide reusable meanings for discovery and slot
+    evidence. Conflicting explicit values are never silently prioritised.
+    """
+    registry = registry or get_registry()
     phrase_map = spec.get("evidence_phrases", {})
-    if not isinstance(phrase_map, dict):
-        return None
     matches: list[tuple[int, int, str, str]] = []
-    for value, phrases in phrase_map.items():
-        if not isinstance(phrases, list):
-            continue
-        for phrase in phrases:
-            quote = _exact_source_phrase(current_text, str(phrase))
-            if quote:
-                matches.append((len(str(phrase).split()), len(str(phrase)), str(value), quote))
+    if isinstance(phrase_map, dict):
+        for value, phrases in phrase_map.items():
+            if not isinstance(phrases, list):
+                continue
+            for phrase in phrases:
+                quote = _exact_source_phrase(current_text, str(phrase))
+                if quote:
+                    matches.append((0, len(str(phrase).split()), str(value), quote))
+
+    concept_match = (
+        semantic_concept_slot_value(
+            current_text,
+            intent_id,
+            field_name,
+            registry,
+        )
+        if intent_id and field_name
+        else None
+    )
+    direct_values = {item[2] for item in matches}
+    if concept_match is not None and direct_values and concept_match[0] not in direct_values:
+        return None
+    if concept_match is not None:
+        value, normalized_quote = concept_match
+        quote = _exact_source_phrase(current_text, normalized_quote) or normalized_quote
+        matches.append((100, len(normalized_quote.split()), value, quote))
+
     if not matches:
         return None
-    best_rank = max((item[0], item[1]) for item in matches)
-    best = [item for item in matches if (item[0], item[1]) == best_rank]
+    # Shared concepts have explicit priorities. An equal-priority concept and
+    # local field phrase that disagree is ambiguity, not a tie to be guessed.
+    highest_priority = max(item[0] for item in matches)
+    highest = [item for item in matches if item[0] == highest_priority]
+    best_rank = max(item[1] for item in highest)
+    best = [item for item in highest if item[1] == best_rank]
     values = {item[2] for item in best}
     if len(values) != 1:
         return None
     selected_value = next(iter(values))
     quote = max((item[3] for item in best if item[2] == selected_value), key=len)
     return selected_value, quote
+
+
+def registered_semantic_input_match(
+    spec: dict[str, Any],
+    customer_text: str,
+    *,
+    intent_id: str | None = None,
+    field_name: str | None = None,
+) -> tuple[str, str] | None:
+    """Expose registered field evidence for bounded runtime context adapters."""
+    return _registered_semantic_match(
+        spec,
+        customer_text,
+        intent_id=intent_id,
+        field_name=field_name,
+    )
 
 
 def _has_registered_selector_marker(spec: dict[str, Any], current_text: str) -> bool:
@@ -256,6 +312,11 @@ def repair_registered_semantic_evidence(
         plan = intent.get("execution_plan", {}) if isinstance(intent, dict) else {}
         semantic_specs = plan.get("semantic_inputs", {}) if isinstance(plan, dict) else {}
         semantic_specs = semantic_specs if isinstance(semantic_specs, dict) else {}
+        concept_conflicts = semantic_concept_slot_conflicts(
+            current_text,
+            task.intent_id,
+            registry,
+        )
         slots = dict(task.slots)
         entities = dict(task.entities)
         evidence = list(task.evidence)
@@ -269,7 +330,17 @@ def repair_registered_semantic_evidence(
         for field_name, spec in semantic_specs.items():
             if field_name in slots or not isinstance(spec, dict):
                 continue
-            match = _registered_semantic_match(spec, current_text)
+            if field_name in concept_conflicts:
+                # Do not recover one side of a compound semantic event and let
+                # omitted fields/defaults erase the competing event.
+                continue
+            match = _registered_semantic_match(
+                spec,
+                current_text,
+                intent_id=task.intent_id,
+                field_name=field_name,
+                registry=registry,
+            )
             if match is None:
                 continue
             matched_value, quote = match
@@ -285,11 +356,19 @@ def repair_registered_semantic_evidence(
             spec = semantic_specs.get(field_name)
             if not isinstance(spec, dict):
                 continue
+            if field_name in concept_conflicts:
+                continue
             # OCCF phrase maps are authoritative for bounded semantic fields.
             # Reconcile even when the model supplied a quotation: a real quote
             # such as "spend" must not validate an incompatible value like
             # flow=all or flow=inflows.
-            match = _registered_semantic_match(spec, current_text)
+            match = _registered_semantic_match(
+                spec,
+                current_text,
+                intent_id=task.intent_id,
+                field_name=field_name,
+                registry=registry,
+            )
             if match is not None:
                 matched_value, quote = match
                 allowed = spec.get("allowed_values", [])
@@ -395,6 +474,31 @@ def repair_registered_semantic_evidence(
         "repaired_fields": sorted(set(repaired_fields)),
         "defaulted_fields": sorted(set(defaulted_fields)),
     }
+
+
+def semantic_concept_conflict_clarification(
+    customer_text: str,
+    registry: dict[str, Any] | None = None,
+) -> str | None:
+    """Return a focused clarification when one financial request mixes directions.
+
+    The wording is derived from the registry's conflicting slot values, not from
+    phrase-specific routing. It is safe to use before model interpretation
+    because no capability is scheduled and the customer chooses the next read.
+    """
+    conflicts = semantic_concept_slot_conflicts(
+        customer_text,
+        "TRANSACTION_ANALYSIS",
+        registry or get_registry(),
+    )
+    flow_values = set(conflicts.get("flow", ()))
+    if {"inflows", "outflows"}.issubset(flow_values):
+        return (
+            "That combines two different questions: money received (including income or salary) "
+            "and money sent or spent. I can check them separately, but I need to analyze one "
+            "direction at a time. Which should I check first: incoming income or outgoing activity?"
+        )
+    return None
 
 
 def safe_customer_clarification(
@@ -612,7 +716,11 @@ def safe_canonical_read_assessment(
     registry = registry or get_registry()
     eligible: list[tuple[dict[str, Any], dict[str, Any]]] = []
     for candidate in candidates or []:
-        if candidate.get("match_kind") not in {"semantic_phrase", "deterministic_pattern"}:
+        if candidate.get("match_kind") not in {
+            "semantic_phrase",
+            "semantic_concept",
+            "deterministic_pattern",
+        }:
             continue
         if int(candidate.get("score", 0) or 0) < 1000:
             continue
@@ -632,7 +740,8 @@ def safe_canonical_read_assessment(
         # semantic contract is safe as a recovery after an LLM no-task response.
         # It is not a general bypass for fuzzy or merely keyword candidates.
         if discovery.get("auto_resolve") is not True and not (
-            candidate.get("match_kind") == "semantic_phrase" and default_complete
+            candidate.get("match_kind") in {"semantic_phrase", "semantic_concept"}
+            and default_complete
         ):
             continue
         if intent_id == "TRANSFER_PREPARATION":
@@ -690,7 +799,7 @@ def safe_transaction_analysis_assessment(
     """Resolve only high-confidence registered transaction reads without an LLM.
 
     This is deliberately narrower than general semantic interpretation: the
-    registry must have produced a strong exact semantic-phrase candidate, the
+    registry must have produced a strong exact semantic phrase or concept, the
     capability must be read-only, and all semantic inputs must have registered
     defaults. The planner still extracts only OCCF phrases/entities from the
     current turn and rejects unsupported explicit selectors.
@@ -700,18 +809,46 @@ def safe_transaction_analysis_assessment(
         item
         for item in (candidates or [])
         if isinstance(item, dict)
-        and item.get("match_kind") in {"semantic_phrase", "deterministic_pattern"}
+        and item.get("match_kind")
+        in {"semantic_phrase", "semantic_concept", "deterministic_pattern"}
         and int(item.get("score", 0) or 0) >= 1000
     ]
     if (
         len(high_confidence) != 1
         or high_confidence[0].get("intent_id") != "TRANSACTION_ANALYSIS"
-        or high_confidence[0].get("match_kind") != "semantic_phrase"
+        or high_confidence[0].get("match_kind") not in {"semantic_phrase", "semantic_concept"}
     ):
         return None
+    # A matched concept may route to a single intent while selecting mutually
+    # exclusive values for one slot (for example incoming salary plus outgoing
+    # transfers). Do not let the fast path hide that contradiction with a
+    # default or a partial plan; the contextual interpreter must resolve it.
+    if semantic_concept_slot_conflicts(current_text, "TRANSACTION_ANALYSIS", registry):
+        return None
+
     transaction_plan = (
         registry.get("intents", {}).get("TRANSACTION_ANALYSIS", {}).get("execution_plan", {})
     )
+    semantic_specs = (
+        transaction_plan.get("semantic_inputs", {}) if isinstance(transaction_plan, dict) else {}
+    )
+    if isinstance(semantic_specs, dict):
+        # A deterministic read is safe only when every explicitly marked
+        # semantic dimension has one unambiguous registry-backed value. A
+        # compound request such as "salary and transfers" must go through the
+        # normal contextual interpreter instead of receiving partial defaults.
+        for field_name, spec in semantic_specs.items():
+            if not isinstance(spec, dict):
+                continue
+            match = _registered_semantic_match(
+                spec,
+                current_text,
+                intent_id="TRANSACTION_ANALYSIS",
+                field_name=str(field_name),
+                registry=registry,
+            )
+            if match is None and _has_registered_selector_marker(spec, current_text):
+                return None
     extractors = (
         transaction_plan.get("entity_extractors", {}) if isinstance(transaction_plan, dict) else {}
     )
@@ -740,10 +877,34 @@ def safe_transaction_analysis_assessment(
     exact_registered_category = category_match is not None and normalized_merchant_span == " ".join(
         category_match[1].casefold().split()
     )
-    if merchant_span and not (exact_registered_category or exact_registered_merchant):
-        # Only exact registry-owned merchant description terms can use the
-        # deterministic path. Unknown merchant/payer text and likely spelling
-        # variants stay contextual so the bounded one-edit correction remains.
+    transfer_scope_spec = (
+        transaction_plan.get("semantic_inputs", {}).get("transfer_scope", {})
+        if isinstance(transaction_plan.get("semantic_inputs", {}), dict)
+        else {}
+    )
+    transfer_scope_match = (
+        _registered_semantic_match(
+            transfer_scope_spec,
+            current_text,
+            intent_id="TRANSACTION_ANALYSIS",
+            field_name="transfer_scope",
+            registry=registry,
+        )
+        if isinstance(transfer_scope_spec, dict)
+        else None
+    )
+    exact_registered_recipient_filter = (
+        merchant_span is not None
+        and transfer_scope_match is not None
+        and transfer_scope_match[0] == "category_transfers_only"
+    )
+    if merchant_span and not (
+        exact_registered_category or exact_registered_merchant or exact_registered_recipient_filter
+    ):
+        # Unknown merchant spelling stays contextual. A literal recipient
+        # captured after an explicit historical send-to phrase is different:
+        # it is a bounded read-only description filter, never a contact lookup
+        # or a transfer authorization.
         return None
     eligible_transaction = high_confidence
     assessment = safe_canonical_read_assessment(current_text, eligible_transaction, registry)
@@ -754,6 +915,296 @@ def safe_transaction_analysis_assessment(
     ):
         return None
     return assessment
+
+
+def safe_recent_transaction_analysis_assessment(
+    current_text: str,
+    context_candidate: Any,
+    candidates: list[dict[str, Any]] | None = None,
+    registry: dict[str, Any] | None = None,
+) -> TurnInterpretationAssessment | None:
+    """Resolve a safe transaction-analysis continuation from one completed result.
+
+    This is a bounded semantic delta over a validated, read-only result. The
+    previous intent and unchanged filters are carried as conversation evidence;
+    exact current-turn slot/entity evidence replaces only the dimensions the
+    customer changed. The resulting assessment always creates a fresh read.
+    """
+    registry = registry or get_registry()
+    if isinstance(context_candidate, dict):
+        context = context_candidate
+    else:
+        dump = getattr(context_candidate, "model_dump", None)
+        context = dump(mode="python") if callable(dump) else None
+    if not isinstance(context, dict) or context.get("profile_id") != "recent_result":
+        return None
+    payload = context.get("payload")
+    if not isinstance(payload, dict) or payload.get("intent_id") != "TRANSACTION_ANALYSIS":
+        return None
+    context_id = str(context.get("context_id") or "").strip()
+    previous_question = str(payload.get("previous_question") or "").strip()
+    prior_slots = payload.get("slots") if isinstance(payload.get("slots"), dict) else {}
+    prior_entities = payload.get("entities") if isinstance(payload.get("entities"), dict) else {}
+    if not context_id or not previous_question:
+        return None
+
+    intent = registry.get("intents", {}).get("TRANSACTION_ANALYSIS", {})
+    plan = intent.get("execution_plan", {}) if isinstance(intent, dict) else {}
+    semantic_specs = plan.get("semantic_inputs", {}) if isinstance(plan, dict) else {}
+    extractors = plan.get("entity_extractors", {}) if isinstance(plan, dict) else {}
+    if not isinstance(semantic_specs, dict) or not isinstance(extractors, dict):
+        return None
+
+    standalone = safe_transaction_analysis_assessment(current_text, candidates, registry)
+    explicit_slots: dict[str, tuple[str, str]] = {}
+    for field_name, spec in semantic_specs.items():
+        if not isinstance(spec, dict):
+            continue
+        match = _registered_semantic_match(
+            spec,
+            current_text,
+            intent_id="TRANSACTION_ANALYSIS",
+            field_name=str(field_name),
+            registry=registry,
+        )
+        if match is not None and match[0] in spec.get("allowed_values", []):
+            explicit_slots[str(field_name)] = (str(match[0]), str(match[1]))
+
+    category_match = match_transaction_category(current_text, registry)
+    merchant_spec = extractors.get("merchant_query", {})
+    merchant_span = (
+        registered_entity_span(merchant_spec, current_text)
+        if isinstance(merchant_spec, dict)
+        else None
+    )
+    current_entity: tuple[str, str] | None = None
+    if category_match is not None:
+        category_value, category_quote = category_match
+        current_entity = ("category_query", category_value)
+        # A category alias captured by a broad merchant pattern is a category,
+        # not a literal merchant-description filter.
+        if merchant_span and " ".join(merchant_span.casefold().split()) == " ".join(
+            category_quote.casefold().split()
+        ):
+            merchant_span = None
+    elif merchant_span:
+        current_entity = ("merchant_query", merchant_span)
+    else:
+        # Only exact registry-owned terms qualify for this deterministic
+        # abbreviated continuation (for example, "and coffee?"). Unknown
+        # counterparty/merchant text remains on contextual interpretation.
+        exact_terms = (
+            merchant_spec.get("deterministic_exact_terms", [])
+            if isinstance(merchant_spec, dict)
+            else []
+        )
+        matches = (
+            [
+                _exact_source_phrase(current_text, str(term))
+                for term in exact_terms
+                if isinstance(term, str)
+            ]
+            if isinstance(exact_terms, list)
+            else []
+        )
+        matched_terms = [item for item in matches if item]
+        if len({item.casefold() for item in matched_terms}) == 1:
+            current_entity = ("merchant_query", matched_terms[0])
+
+    normalized = " ".join(str(current_text or "").casefold().split())
+    continuation_prefix = re.match(r"^(?:and|also|what about|how about|so)\b", normalized)
+    has_explicit_transaction_intent = standalone is not None
+    if not has_explicit_transaction_intent:
+        # A bare filter/slot fragment is meaningful only as a discourse-linked
+        # continuation and only when at least one registered dimension changes.
+        if continuation_prefix is None or (not explicit_slots and current_entity is None):
+            return None
+    elif continuation_prefix is None:
+        # A complete standalone question should not inherit unrelated filters
+        # from a previous result. The ordinary registered fast path remains
+        # responsible for it. The exception is a direct refinement of the same
+        # explicitly requested transfer family (for example, adding a recipient
+        # to the immediately preceding outgoing-transfer question).
+        previous_scope = prior_slots.get("transfer_scope")
+        current_scope = explicit_slots.get("transfer_scope", (None, ""))[0]
+        if not (
+            previous_scope == "category_transfers_only"
+            and current_scope == "category_transfers_only"
+        ):
+            return standalone
+
+    if standalone is None and not has_explicit_transaction_intent:
+        # The context itself supplies the transaction-analysis intent. No other
+        # domain or action is inferred from a fragment.
+        pass
+    elif standalone is None:
+        return None
+
+    allowed_slots = {
+        "period",
+        "flow",
+        "measure",
+        "group_by",
+        "analysis_mode",
+        "transfer_scope",
+    }
+    slots = {
+        str(key): str(value)
+        for key, value in prior_slots.items()
+        if key in allowed_slots and isinstance(value, (str, bool, int))
+    }
+    entities = {
+        str(key): str(value)
+        for key, value in prior_entities.items()
+        if key in {"merchant_query", "category_query"} and isinstance(value, str) and value.strip()
+    }
+    inherited_evidence = payload.get("semantic_evidence", {})
+    inherited_evidence = inherited_evidence if isinstance(inherited_evidence, dict) else {}
+    evidence: list[TaskEvidence] = [
+        TaskEvidence(field="intent", source="conversation", quote=previous_question[:500]),
+    ]
+    for field_name, value in list(slots.items()):
+        quote = str(inherited_evidence.get(field_name) or "").strip()
+        spec = semantic_specs.get(field_name, {})
+        if not quote and isinstance(spec, dict):
+            match = _registered_semantic_match(
+                spec,
+                previous_question,
+                intent_id="TRANSACTION_ANALYSIS",
+                field_name=field_name,
+                registry=registry,
+            )
+            if match is not None and str(match[0]) == value:
+                quote = str(match[1])
+        if not quote:
+            # A previous task-plan value without its original customer evidence
+            # is not sufficient to inherit a slot into another execution.
+            slots.pop(field_name, None)
+            continue
+        inherited_evidence[field_name] = quote[:500]
+        evidence.append(
+            TaskEvidence(
+                field=field_name,
+                source="conversation",
+                quote=quote[:500],
+            )
+        )
+    for field_name in list(entities):
+        quote = str(inherited_evidence.get(field_name) or "").strip()
+        if not quote:
+            value = entities.get(field_name, "")
+            if field_name == "category_query":
+                category = match_transaction_category(previous_question, registry)
+                if category is not None and category[0] == value:
+                    quote = category[1]
+            elif value and _exact_source_phrase(previous_question, value):
+                quote = _exact_source_phrase(previous_question, value) or ""
+        if not quote:
+            entities.pop(field_name, None)
+            continue
+        inherited_evidence[field_name] = quote[:500]
+        evidence.append(
+            TaskEvidence(
+                field=field_name,
+                source="conversation",
+                quote=quote[:500],
+            )
+        )
+
+    previous_flow = slots.get("flow")
+    transfer_scope_definition = semantic_specs.get("transfer_scope", {})
+    previous_transfer_scope = slots.get(
+        "transfer_scope",
+        (
+            transfer_scope_definition.get("default")
+            if isinstance(transfer_scope_definition, dict)
+            else None
+        ),
+    )
+    for field_name, (value, quote) in explicit_slots.items():
+        slots[field_name] = value
+        evidence = [item for item in evidence if item.field != field_name]
+        evidence.append(TaskEvidence(field=field_name, source="current_turn", quote=quote[:500]))
+
+    # A changed direction or transfer scope represents a different activity
+    # family. Never carry a previous merchant/category filter across it.
+    current_flow = explicit_slots.get("flow", (None, ""))[0]
+    current_transfer_scope = explicit_slots.get("transfer_scope", (None, ""))[0]
+    if (
+        current_flow is not None and previous_flow is not None and current_flow != previous_flow
+    ) or (
+        current_transfer_scope is not None
+        and previous_transfer_scope is not None
+        and current_transfer_scope != previous_transfer_scope
+    ):
+        entities.clear()
+        evidence = [
+            item for item in evidence if item.field not in {"merchant_query", "category_query"}
+        ]
+
+    # A new entity filter replaces the old one. Unless the current turn also
+    # states a transfer scope, let the registry default apply rather than
+    # accidentally carrying an earlier transfer-only override into spending.
+    if current_entity is not None:
+        if current_transfer_scope is None:
+            slots.pop("transfer_scope", None)
+            evidence = [item for item in evidence if item.field != "transfer_scope"]
+        entities.clear()
+        evidence = [
+            item for item in evidence if item.field not in {"merchant_query", "category_query"}
+        ]
+        entity_field, entity_value = current_entity
+        entities[entity_field] = entity_value
+        quote = (
+            category_match[1]
+            if entity_field == "category_query" and category_match is not None
+            else (
+                merchant_span
+                if entity_field == "merchant_query" and merchant_span
+                else entity_value
+            )
+        )
+        evidence.append(
+            TaskEvidence(field=entity_field, source="current_turn", quote=str(quote)[:500])
+        )
+
+    # Explicit outflow wording without an explicit transfer-scope selection
+    # returns to the registry default (ordinary spending excludes transfers).
+    if current_flow == "outflows" and current_transfer_scope is None:
+        slots.pop("transfer_scope", None)
+        evidence = [item for item in evidence if item.field != "transfer_scope"]
+        if entities.get("category_query") == "TRANSFER":
+            entities.pop("category_query", None)
+            evidence = [item for item in evidence if item.field != "category_query"]
+
+    if not slots and not entities:
+        return None
+    changed = bool(explicit_slots or current_entity)
+    decision = ConversationResolutionDecision(
+        action="MODIFY_CONTEXT" if changed else "CONTINUE_CONTEXT",
+        context_id=context_id,
+        confidence=1.0,
+        requested_aspect=(
+            current_entity[0] if current_entity else next(iter(explicit_slots), None)
+        ),
+        evidence=str(current_text or "").strip()[:240],
+    )
+    task = InterpretedTask(
+        intent_id="TRANSACTION_ANALYSIS",
+        requested_outcome="INFORMATION",
+        resolution="READY",
+        slots=slots,
+        entities=entities,
+        evidence=evidence,
+        intent_confidence=1.0,
+        slot_confidence=1.0 if slots else None,
+        entity_confidence=1.0 if entities else None,
+    )
+    return TurnInterpretationAssessment(
+        resolution="RESOLVED",
+        tasks=[task],
+        conversation_resolution=decision,
+    )
 
 
 def task_capability_plan(
@@ -1233,110 +1684,253 @@ def build_assessment_prompt(
 
     return (
         "You are ORAIflow's semantic intent interpreter, not the customer-facing assistant. "
-        "Return one structured oraiflow_assess_turn assessment. The runtime requires this structure; "
+        "Return one structured oraiflow_assess_turn assessment. The runtime requires this "
+        "structure; "
         "if the request is unclear, still return a valid assessment with a focused clarification. "
         "Never call or select MCP tools, frontend actions, renderers, APIs or capabilities. "
-        "You identify customer intent only. The decision map describes registered intent semantics, "
-        "application resources and workflow owners; do not ask the application which tools or skills exist. "
-        "Choose a registered intent and express the customer's meaning. The runtime—not you—selects capabilities.\n\n"
-        "Interpret meaning rather than requiring an exact registered sentence or matching a phrase list. Customers may use ordinary typos, "
-        "missing punctuation, grammatical variation, plurals, shorthand or an unfamiliar way of describing a "
-        "registered concept. Use the decision map's semantic descriptions, allowed values, defaults and outcome semantics "
-        "to understand the task. Candidate hints and customer-language examples are supporting context, not an exhaustive "
-        "phrase list, whitelist or substitute for reasoning. Generalize beyond the examples when the meaning is clear. "
-        "When a likely spelling correction is strongly supported by the surrounding words, interpret the intended "
-        "concept while preserving the customer's original wording in evidence. Never autocorrect names, account "
+        "You identify customer intent only. The decision map describes registered intent "
+        "semantics, "
+        "application resources and workflow owners; do not ask the application which tools or "
+        "skills exist. "
+        "Choose a registered intent and express the customer's meaning. The runtime—not "
+        "you—selects capabilities.\n\n"
+        "Interpret meaning rather than requiring an exact registered sentence or matching a "
+        "phrase list. Customers may use ordinary typos, "
+        "The candidate list may include matched_concept_details: these are advisory semantic "
+        "evidence from shared registry concepts, with exact matched phrases and possible field "
+        "values. They are not final slots, tool arguments or execution authority. Use them to "
+        "recognize paraphrases; if concepts select conflicting values or independent tasks, "
+        "preserve the distinct tasks or ask a focused clarification rather than silently "
+        "choosing one meaning. "
+        "missing punctuation, grammatical variation, plurals, shorthand or an unfamiliar way of "
+        "describing a "
+        "registered concept. Use the decision map's semantic descriptions, allowed values, "
+        "defaults and outcome semantics "
+        "to understand the task. Candidate hints and customer-language examples are supporting "
+        "context, not an exhaustive "
+        "phrase list, whitelist or substitute for reasoning. Generalize beyond the examples "
+        "when the meaning is clear. "
+        "When a likely spelling correction is strongly supported by the surrounding words, "
+        "interpret the intended "
+        "concept while preserving the customer's original wording in evidence. Never "
+        "autocorrect names, account "
         "identifiers, references, dates or financial amounts into different values.\n\n"
-        "Distinguish resource questions from execution requests: general financial education uses ACADEMY_EDUCATION; "
-        "workspace purpose/explanation uses WORKSPACE_INFORMATION; assistant capability discovery uses "
-        "ASSISTANT_CAPABILITY_HELP; opening a page uses WORKSPACE_NAVIGATION; personal financial facts use "
-        "their registered read intent; transfer preparation uses TRANSFER_PREPARATION. For Academy education, "
-        "identify the relevant registered topic_id when clear, but do not turn a general concept question into a "
-        "personal-data read unless the customer asks about their own recorded position and the topic declares it. "
-        "A request about what a savings account is useful for, emergency reserves, savings goals, liquidity or balancing savings with everyday spending is general ACADEMY_EDUCATION (topic SAVINGS_WITH_PURPOSE), not a backend banking lookup unless the customer explicitly asks for their own balance, rate or product terms.\n\n"
-        "For transaction screening and analysis, use TRANSACTION_ANALYSIS for questions about the customer's own income, receipts, spending, merchants, averages, grouped activity or patterns. Interpret the objective rather than matching phrases: spending/purchases/costs are outflows; received money/pay/payroll/income are inflows. A salary question does NOT require the customer to name an employer before searching: inspect incoming transactions for the requested period and report only what their recorded descriptions and repeated history support. Never ask for an employer merely to begin. Use analysis_mode=recurring_inflows and flow=inflows for general salary/pay-pattern screening; when the customer specifies a period such as last month, preserve that exact period and return the matching incoming-payment evidence even if that short window cannot establish recurrence. When no period is specified, the registered conditional default supplies a 365-day screening window. Use merchant_query only when the customer explicitly names a merchant, payer or transaction description; a named spending type that matches a registered category belongs in category_query, not merchant_query. For a merchant spelling typo, retain the exact token extracted from the customer message as evidence; a normalized merchant value is acceptable only when it is a one-character insertion, deletion or substitution from that exact token. Do not invent a merchant filter or silently replace it with an unrelated brand. Questions such as whether the customer has any spending/expenses in a named category are transaction-analysis requests and normally use flow=outflows. A request for 'by month', 'by months', 'each month', 'every month', 'monthly', 'month by month' or 'month-by-month' is a month grouping request (group_by=month); unless the customer gives a different date range, the registered 90-day comparison default applies. Mean/average means measure=average; total/how much means sum; number means count; a requested breakdown fills group_by. Coffee/merchant spending without a monthly comparison or explicit period uses the registered ordinary-activity default; do not ask for a timeframe when the contract supplies one. Use only registered time-window values; the backend calculates local date boundaries. Do not classify one-off credits as salary, claim employer identity, or treat category-labelled transfers as earned income.\n\n"
-        "Extract the customer's objective, subject, scope, selector, requested outcome and references separately. "
-        "Respect clear semantic selectors and scope, including ordinary paraphrases not listed as examples. "
-        "Use the semantic_inputs declared for the selected intent: canonicalize the customer's words to one of its "
-        "allowed_values, and quote the exact customer text that supports each extracted semantic value. "
-        "When a registered semantic input declares a default, do not ask the customer for that field when it is "
-        "omitted or expressed indirectly; the planner applies the registered default and verifies the final contract. "
-        "For example, a request to explain the latest, newest, most recent or just-made transaction means selector "
-        "latest when that intent supports it. If that is the registered default, leave the optional selector absent or set it to latest; never ask the customer to identify the transaction again. "
+        "Distinguish resource questions from execution requests: general financial education "
+        "uses ACADEMY_EDUCATION; "
+        "workspace purpose/explanation uses WORKSPACE_INFORMATION; assistant capability "
+        "discovery uses "
+        "ASSISTANT_CAPABILITY_HELP; opening a page uses WORKSPACE_NAVIGATION; personal "
+        "financial facts use "
+        "their registered read intent; transfer preparation uses TRANSFER_PREPARATION. For "
+        "Academy education, "
+        "identify the relevant registered topic_id when clear, but do not turn a general "
+        "concept question into a "
+        "personal-data read unless the customer asks about their own recorded position and the "
+        "topic declares it. "
+        "A request about what a savings account is useful for, emergency reserves, savings "
+        "goals, liquidity or balancing savings with everyday spending is general "
+        "ACADEMY_EDUCATION (topic SAVINGS_WITH_PURPOSE), not a backend banking lookup unless "
+        "the customer explicitly asks for their own balance, rate or product terms.\n\n"
+        "For transaction screening and analysis, use TRANSACTION_ANALYSIS for questions about the "
+        "customer's income, receipts, spending, merchants, averages, grouped activity or patterns. "
+        "A question about whether, how much or when the customer sent, transferred or paid "
+        "money is retrospective transaction analysis and uses flow=outflows. Extract the named "
+        "recipient into the registered merchant/description selector when present. "
+        "TRANSFER_PREPARATION is only for a new instruction to initiate or prepare a transfer now. "
+        "Never ask for a transfer amount when the customer asks about a transfer that already "
+        "happened. Interpret the objective: spending, purchases, costs, money sent, transfers and "
+        "payments are outflows; received money, payroll and income are inflows. A salary question "
+        "does not require the customer to name an employer before searching. Inspect incoming "
+        "transactions for the requested period and report only what descriptions and repeated "
+        "history "
+        "support; do not ask for an employer just to begin. Use analysis_mode=recurring_inflows "
+        "and "
+        "flow=inflows for general salary/pay-pattern screening. When the customer specifies a "
+        "period, "
+        "preserve it and report matching incoming-payment evidence even if it cannot establish a "
+        "recurring pattern. With no period, the registered default supplies a 365-day window. "
+        "Use merchant_query only for an explicitly named merchant, payer or transaction "
+        "description. "
+        "A spending type matching a registered category belongs in category_query, not "
+        "merchant_query. "
+        "For merchant spelling typos, retain the exact token extracted from the customer message "
+        "as evidence; a normalized merchant value is acceptable only when it is a one-character "
+        "insertion, deletion or substitution from that exact token. "
+        "Do not invent a merchant filter or silently replace it with an unrelated brand. "
+        "Spending or expenses in a named category "
+        "are outflow "
+        "analysis. Requests for monthly, by-month or each-month comparisons use group_by=month and "
+        "the registered 90-day default unless the customer gives another period. Mean/average "
+        "means "
+        "measure=average; total/how much means sum; number means count; a requested breakdown "
+        "fills "
+        "group_by. Coffee/merchant spending without a monthly comparison or explicit period "
+        "uses the "
+        "registered ordinary-activity default; do not ask for a timeframe when the contract "
+        "supplies "
+        "one. Use only registered time-window values; the backend calculates local date "
+        "boundaries. "
+        "Do not classify one-off credits as salary, claim employer identity, or treat "
+        "category-labelled "
+        "transfers as earned income.\n\n"
+        "Extract the customer's objective, subject, scope, selector, requested outcome and "
+        "references separately. "
+        "Respect clear semantic selectors and scope, including ordinary paraphrases not listed "
+        "as examples. "
+        "Use the semantic_inputs declared for the selected intent: canonicalize the customer's "
+        "words to one of its "
+        "allowed_values, and quote the exact customer text that supports each extracted "
+        "semantic value. "
+        "When a registered semantic input declares a default, do not ask the customer for that "
+        "field when it is "
+        "omitted or expressed indirectly; the planner applies the registered default and "
+        "verifies the final contract. "
+        "For example, a request to explain the latest, newest, most recent or just-made "
+        "transaction means selector "
+        "latest when that intent supports it. If that is the registered default, leave the "
+        "optional selector absent or set it to latest; never ask the customer to identify the "
+        "transaction again. "
         "Do not ask for a date, amount, merchant or transaction reference merely "
         "to select a latest-record explanation. Do not invent unsupported selector values.\n\n"
         "Interpret the entire relevant conversation, including short follow-ups and references. "
-        "When READ-ONLY APPLICATION CONTEXT contains pending_tasks, treat each as an unfinished registered task, not as a new unrelated phrase. "
-        "If the current customer message plausibly supplies one or more missing fields, continue that same intent and merge its previously interpreted slots/entities with the new values. "
-        "When READ-ONLY APPLICATION CONTEXT contains pending_interactions, resolve the customer's message against those active contexts before treating it as standalone. "
-        "Return conversation_resolution with the exact context_id when the message accepts, declines, continues, modifies or answers that context. "
-        "Use NEW_REQUEST or CHANGE_TOPIC when the customer is asking for something independent; use ASK_CLARIFICATION only when context genuinely leaves multiple plausible meanings. "
-        "A short reply such as 'ok', 'alright', 'sure', 'that one' or a supplied slot value must be interpreted using the immediately preceding assistant offer/clarification and its context. "
-        "When a pending_interaction profile allows SELECT_CANDIDATE, select only a candidate_id present in that context's supplied choices/workspace_options; never invent or select an unlisted destination. "
+        "When READ-ONLY APPLICATION CONTEXT contains pending_tasks, treat each as an unfinished "
+        "registered task, not as a new unrelated phrase. "
+        "If the current customer message plausibly supplies one or more missing fields, "
+        "continue that same intent and merge its previously interpreted slots/entities with the "
+        "new values. "
+        "When READ-ONLY APPLICATION CONTEXT contains pending_interactions, resolve the "
+        "customer's message against those active contexts before treating it as standalone. "
+        "A pending_interactions context with profile_id=recent_result is a completed read-only "
+        "task, "
+        "retained for interpretation only, not an unfinished task. "
+        "For an elliptical message such as 'and coffee?' or 'so the last month?', preserve the "
+        "prior "
+        "intent and each prior filter/scope not explicitly changed; replace only the changed "
+        "dimension. "
+        "Use the prior_question and validated semantic slots/entities as conversation evidence. "
+        "Always plan a fresh read; never reuse the previous result, tool receipt or execution. "
+        "Return conversation_resolution with the exact context_id when the message accepts, "
+        "declines, continues, modifies or answers that context. "
+        "Use NEW_REQUEST or CHANGE_TOPIC when the customer is asking for something independent; "
+        "use ASK_CLARIFICATION only when context genuinely leaves multiple plausible meanings. "
+        "A short reply such as 'ok', 'alright', 'sure', 'that one' or a supplied slot value "
+        "must be interpreted using the immediately preceding assistant offer/clarification and "
+        "its context. "
+        "When a pending_interaction profile allows SELECT_CANDIDATE, select only a candidate_id "
+        "present in that context's supplied choices/workspace_options; never invent or select "
+        "an unlisted destination. "
         "Do not force a contextual interpretation when the customer clearly changes subject. "
-        "For an accepted or modified education offer, identify the offered topic/article context and the requested aspect; do not invent facts or claim personal data. "
-        "Conversation resolution is a semantic interpretation only: it never authorizes tools, banking operations or frontend actions. The runtime validates every context reference and then uses the existing task planner and OCCF authority. "
-        "Preserve prior values only when their original customer evidence is included in the conversation or pending-task evidence; cite that earlier customer wording with source=conversation. "
-        "Use source=current_turn for newly supplied values. Do not turn a short continuation such as 'Lucas from Everyday account' into a new intent, and do not ask the customer to repeat amount/currency already provided. "
+        "For an accepted or modified education offer, identify the offered topic/article "
+        "context and the requested aspect; do not invent facts or claim personal data. "
+        "Conversation resolution is a semantic interpretation only: it never authorizes tools, "
+        "banking operations or frontend actions. The runtime validates every context reference "
+        "and then uses the existing task planner and OCCF authority. "
+        "Preserve prior values only when their original customer evidence is included in the "
+        "conversation or pending-task evidence; cite that earlier customer wording with "
+        "source=conversation. "
+        "Use source=current_turn for newly supplied values. Do not turn a short continuation "
+        "such as 'Lucas from Everyday account' into a new intent, and do not ask the customer "
+        "to repeat amount/currency already provided. "
         "If the current message is unrelated, do not revive the pending task. "
-        "The validated application context may include saved_contacts as name/status pairs: use it to resolve a clearly named saved-contact lookup or beneficiary, but never expose or invent contact IDs, phone numbers, bank details or account references. "
+        "The validated application context may include saved_contacts as name/status pairs: use "
+        "it to resolve a clearly named saved-contact lookup or beneficiary, but never expose or "
+        "invent contact IDs, phone numbers, bank details or account references. "
         "Use only intent_id values in the registered intent catalogue. One message may contain "
         "multiple independent tasks; return each independently (maximum five). Do not discard a "
         "supported task because another task is unclear.\n\n"
-        "CRITICAL TASK-FORM RULE: when the current message plausibly expresses a registered intent, "
-        "always return an InterpretedTask for that intent even when one or more required fields are "
-        "missing. Do not put a task-specific missing-field question only in the top-level assessment "
-        "with tasks=[]; that loses the task and prevents a coherent follow-up. Return the best-supported "
+        "CRITICAL TASK-FORM RULE: when the current message plausibly expresses a registered "
+        "intent, "
+        "always return an InterpretedTask for that intent even when one or more required fields "
+        "are "
+        "missing. Do not put a task-specific missing-field question only in the top-level "
+        "assessment "
+        "with tasks=[]; that loses the task and prevents a coherent follow-up. Return the "
+        "best-supported "
         "intent, every slot/entity already supplied, their exact evidence, requested_outcome and "
-        "task resolution NEEDS_CLARIFICATION. The runtime planner will determine the actual missing "
-        "fields, retain the task context and ask the customer for only what is still required. Use a "
+        "task resolution NEEDS_CLARIFICATION. The runtime planner will determine the actual "
+        "missing "
+        "fields, retain the task context and ask the customer for only what is still required. "
+        "Use a "
         "top-level clarification with no tasks only when no registered intent is plausible or the "
         "customer's objective itself cannot be identified.\n\n"
-        "Extract slots/entities only when supported by the current customer message, prior customer "
-        "messages or verified application/capability evidence. Encode every slot/entity value as a string, "
-        "including numeric amounts such as amount=50. If you extract any slots, provide slot_confidence; "
-        "if you extract any entities, provide entity_confidence. Use null only when that dimension is not applicable. "
+        "Extract slots/entities only when supported by the current customer message, prior "
+        "customer "
+        "messages or verified application/capability evidence. Encode every slot/entity value "
+        "as a string, "
+        "including numeric amounts such as amount=50. If you extract any slots, provide "
+        "slot_confidence; "
+        "if you extract any entities, provide entity_confidence. Use null only when that "
+        "dimension is not applicable. "
         "Assistant prose can resolve a clear "
-        "non-financial reference, but cannot establish financial instructions or facts. Quote exact "
+        "non-financial reference, but cannot establish financial instructions or facts. Quote "
+        "exact "
         "evidence. Use evidence source current_turn, conversation, assistant_context, "
-        "application_context or capability_result. Conversation references must use exact message IDs "
+        "application_context or capability_result. Conversation references must use exact "
+        "message IDs "
         "from the supplied excerpt.\n\n"
-        "Do not invent capability IDs, tool names or executable arguments. Do not treat confidence as authorization. "
-        "Task resolution NEEDS_CLARIFICATION is a provisional assessment, not a command to stop the runtime: "
-        "the planner will apply registered semantic defaults and check the actual OCCF requirements. Prefer extracting "
-        "the best-supported meaning and setting READY when the registered contract appears satisfiable. Set "
-        "NEEDS_CLARIFICATION only when a genuinely required semantic value is absent or the request is materially "
-        "ambiguous; still return all supported slots/entities and evidence so the planner can determine what is missing. "
-        "Never ask for optional information or a field with a registered default. If a request may be supported but cannot be resolved, do not mark "
+        "Do not invent capability IDs, tool names or executable arguments. Do not treat "
+        "confidence as authorization. "
+        "Task resolution NEEDS_CLARIFICATION is a provisional assessment, not a command to stop "
+        "the runtime: "
+        "the planner will apply registered semantic defaults and check the actual OCCF "
+        "requirements. Prefer extracting "
+        "the best-supported meaning and setting READY when the registered contract appears "
+        "satisfiable. Set "
+        "NEEDS_CLARIFICATION only when a genuinely required semantic value is absent or the "
+        "request is materially "
+        "ambiguous; still return all supported slots/entities and evidence so the planner can "
+        "determine what is missing. "
+        "Never ask for optional information or a field with a registered default. If a request "
+        "may be supported but cannot be resolved, do not mark "
         "OUT_OF_SCOPE; request clarification. Use OUT_OF_SCOPE only when no registered ORAIflow "
         "intent or application resource plausibly helps. Brief social messages may use SOCIAL. "
-        "A broad check-in that does not name a financial area is not out of scope: ask a helpful choice "
-        "between an overall recorded account overview, Financial Health, recent activity or cash-flow guidance "
+        "A broad check-in that does not name a financial area is not out of scope: ask a "
+        "helpful choice "
+        "between an overall recorded account overview, Financial Health, recent activity or "
+        "cash-flow guidance "
         "rather than asking the customer to rephrase.\n\n"
-        "Requested outcome values: INFORMATION, EXPLANATION, EDUCATION, NAVIGATION, ACTION, UNKNOWN.\n"
+        "Requested outcome values: INFORMATION, EXPLANATION, EDUCATION, NAVIGATION, ACTION, "
+        "UNKNOWN.\n"
         "A request such as 'Find John in my saved contacts' is a complete SAVED_CONTACT_LOOKUP "
         "read-only request: select that intent, extract contact_name='John', and return READY. "
-        "When John or another first name uniquely identifies a saved contact in application context, that is sufficient to search; do not request a surname, phone or email merely because the current turn omitted them. "
-        "Do not ask what the customer wants to do with John, do not infer a transfer, and do not require "
-        "an amount or currency. Ask for a name only when no person is identified. A transfer intent "
-        "requires an actual transfer-preparation objective; merely finding or viewing a saved contact "
+        "When John or another first name uniquely identifies a saved contact in application "
+        "context, that is sufficient to search; do not request a surname, phone or email merely "
+        "because the current turn omitted them. "
+        "Do not ask what the customer wants to do with John, do not infer a transfer, and do "
+        "not require "
+        "an amount or currency. Ask for a name only when no person is identified. A transfer "
+        "intent "
+        "requires an actual transfer-preparation objective; merely finding or viewing a saved "
+        "contact "
         "is not a transfer.\n\n"
-        "For transfer preparation, preserve an explicitly stated amount, currency, beneficiary name, "
+        "For transfer preparation, preserve an explicitly stated amount, currency, beneficiary "
+        "name, "
         "source account name or source-account preference as separate string slots/entities. "
-        "A named account that matches an account in validated application context is source_account, not source_account_preference. "
-        "Reserve source_account_preference for declared values such as highest_balance or lowest_balance only. "
-        "If currency is omitted, do not invent one; the runtime may resolve it from the verified saved contact. "
+        "A named account that matches an account in validated application context is "
+        "source_account, not source_account_preference. "
+        "Reserve source_account_preference for declared values such as highest_balance or "
+        "lowest_balance only. "
+        "If currency is omitted, do not invent one; the runtime may resolve it from the "
+        "verified saved contact. "
         "For a request such as 'send 50 EUR to John', identify TRANSFER_PREPARATION, amount='50', "
-        "currency='EUR', beneficiary='John'. For 'send 50 to John', omit currency but retain amount and beneficiary. "
-        "Short follow-ups must use the pending workflow and prior validated slots, not start a new intent.\n\n"
-        "For every model-proposed slot/entity, include a field-specific exact evidence quotation from the current turn "
-        "or customer conversation. Semantic input values are bounded by the contract's allowed_values; the runtime "
-        "checks that the evidence quotation is real and that the value is permitted. Contract defaults do not need to "
+        "currency='EUR', beneficiary='John'. For 'send 50 to John', omit currency but retain "
+        "amount and beneficiary. "
+        "Short follow-ups must use the pending workflow and prior validated slots, not start a "
+        "new intent.\n\n"
+        "For every model-proposed slot/entity, include a field-specific exact evidence "
+        "quotation from the current turn "
+        "or customer conversation. Semantic input values are bounded by the contract's "
+        "allowed_values; the runtime "
+        "checks that the evidence quotation is real and that the value is permitted. Contract "
+        "defaults do not need to "
         "be emitted as model-extracted fields or fabricated as customer evidence.\n\n"
-        "The assessment JSON shape is: {schema_version:'1.0.0', resolution:'RESOLVED', conversation_resolution:null, tasks:[{"
+        "The assessment JSON shape is: {schema_version:'1.0.0', resolution:'RESOLVED', "
+        "conversation_resolution:null, tasks:[{"
         "intent_id:'REGISTERED_INTENT_ID', requested_outcome:'INFORMATION', resolution:'READY', "
-        "slots:{}, entities:{}, evidence:[{field:'intent',source:'current_turn',quote:'exact customer words'}], "
-        "intent_confidence:0.9, slot_confidence:null, entity_confidence:null, clarification_question:null, "
+        "slots:{}, entities:{}, evidence:[{field:'intent',source:'current_turn',quote:'exact "
+        "customer words'}], "
+        "intent_confidence:0.9, slot_confidence:null, entity_confidence:null, "
+        "clarification_question:null, "
         "conversation_references:[]}]}. Do not include capability_id, tool_name or arguments.\n\n"
         + (
             "\n\nAUTHORITATIVE ORAIflow DECISION MAP (use this once to understand the "

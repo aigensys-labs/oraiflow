@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "registry_version": "1.5.25",
+  "registry_version": "1.5.32",
   "description": "Canonical ORAIflow contract registry. This file is the language-neutral source of truth for capability inputs/outputs, execution semantics, presentation bindings and non-agent-callable Kernel boundaries.",
   "intents": {
     "LATEST_TRANSACTION_DETAIL": {
@@ -293,7 +293,7 @@
       }
     },
     "TRANSACTION_ANALYSIS": {
-      "version": "1.3.0",
+      "version": "1.4.0",
       "recognition": {
         "mode": "agent_assisted"
       },
@@ -307,7 +307,7 @@
           "account_name_query"
         ],
         "entity_descriptions": {
-          "merchant_query": "Customer-supplied merchant, payer or description text. Literal substring filter; not SQL.",
+          "merchant_query": "Customer-supplied merchant, payer, sender, recipient or transaction-description text. Literal substring filter against the recorded transaction description; it does not resolve a legal identity.",
           "category_query": "Recorded spending category. Resolve customer wording through the registered canonical category aliases; pass the canonical category identifier to the transaction capability.",
           "account_name_query": "Customer-facing account name; resolve only within authenticated customer scope."
         },
@@ -321,6 +321,7 @@
               "last_60_days",
               "last_90_days",
               "last_365_days",
+              "last_calendar_year",
               "this_week",
               "this_month",
               "last_month",
@@ -366,6 +367,9 @@
               },
               "yesterday": {
                 "period": "yesterday"
+              },
+              "last_calendar_year": {
+                "period": "last_calendar_year"
               }
             },
             "default": "last_30_days",
@@ -396,7 +400,8 @@
               "last_30_days": [
                 "last 30 days",
                 "past 30 days",
-                "past month"
+                "past month",
+                "recently"
               ],
               "last_90_days": [
                 "last 90 days",
@@ -412,7 +417,16 @@
                 "last 365 days",
                 "past 365 days",
                 "past twelve months",
-                "past year"
+                "past year",
+                "last 12 months",
+                "last twelve months",
+                "over the last 12 months",
+                "over last 12 months",
+                "in the last 12 months",
+                "past 12 months",
+                "over the past 12 months",
+                "over the past twelve months",
+                "in the past twelve months"
               ],
               "this_month": [
                 "this month",
@@ -451,6 +465,12 @@
               "yesterday": [
                 "yesterday",
                 "for yesterday"
+              ],
+              "last_calendar_year": [
+                "last calendar year",
+                "previous calendar year",
+                "last year",
+                "previous year"
               ]
             },
             "evidence_markers": [
@@ -495,12 +515,26 @@
               "previous three months",
               "for today",
               "today so far",
-              "for yesterday"
+              "for yesterday",
+              "recently",
+              "last calendar year",
+              "previous calendar year",
+              "last year",
+              "previous year",
+              "last 12 months",
+              "last twelve months",
+              "over the last 12 months",
+              "over last 12 months",
+              "in the last 12 months",
+              "past 12 months",
+              "over the past 12 months",
+              "over the past twelve months",
+              "in the past twelve months"
             ]
           },
           "flow": {
             "location": "slots",
-            "description": "Spending, purchases or costs mean outflows; received money, pay or income mean inflows; otherwise use all.",
+            "description": "Spending, purchases and money sent are outflows; received money, income or salary are inflows; otherwise all activity.",
             "allowed_values": [
               "all",
               "inflows",
@@ -527,23 +561,7 @@
                 "both income and expenses",
                 "income versus expenses"
               ],
-              "inflows": [
-                "received",
-                "receiving",
-                "income",
-                "salary",
-                "payroll",
-                "get paid",
-                "got paid",
-                "incoming payments",
-                "inflows",
-                "deposit",
-                "deposits",
-                "money coming in",
-                "receive",
-                "received money",
-                "receive money"
-              ],
+              "inflows": [],
               "outflows": [
                 "spend",
                 "spent",
@@ -561,7 +579,9 @@
                 "withdrawal",
                 "withdrawals",
                 "outflows",
-                "spendings"
+                "spendings",
+                "outgoing transfer",
+                "outgoing transfers"
               ]
             },
             "evidence_markers": [
@@ -580,22 +600,7 @@
               "withdraw",
               "withdrawal",
               "withdrawals",
-              "received",
-              "receiving",
-              "income",
-              "salary",
-              "payroll",
-              "get paid",
-              "got paid",
-              "incoming payments",
-              "inflows",
-              "deposit",
-              "deposits",
-              "money coming in",
               "outflows",
-              "receive",
-              "received money",
-              "receive money",
               "spendings"
             ]
           },
@@ -755,10 +760,11 @@
           },
           "analysis_mode": {
             "location": "slots",
-            "description": "Salary/pay/regular receipts use recurring_inflows screening. This is a pattern signal, not proof of salary or payer.",
+            "description": "recurring_inflows screens repeated credits, not salary proof; net_cash_flow sums signed inflows/outflows, excluding TRANSFER rows by default.",
             "allowed_values": [
               "activity",
-              "recurring_inflows"
+              "recurring_inflows",
+              "net_cash_flow"
             ],
             "default": "activity",
             "default_policy": "when_unspecified",
@@ -769,39 +775,23 @@
               },
               "recurring_inflows": {
                 "analysis_mode": "recurring_inflows"
+              },
+              "net_cash_flow": {
+                "analysis_mode": "net_cash_flow"
               }
             },
             "evidence_phrases": {
-              "recurring_inflows": [
-                "salary",
-                "payroll",
-                "wages",
-                "paycheck",
-                "my pay",
-                "regular income",
-                "recurring income",
-                "income pattern",
-                "pay pattern"
-              ]
+              "recurring_inflows": []
             },
-            "evidence_markers": [
-              "salary",
-              "payroll",
-              "wages",
-              "paycheck",
-              "my pay",
-              "regular income",
-              "recurring income",
-              "income pattern",
-              "pay pattern"
-            ]
+            "evidence_markers": []
           },
           "transfer_scope": {
             "location": "slots",
-            "description": "Exclude records categorized TRANSFER by default; include only when explicitly requested.",
+            "description": "Ordinary spending excludes TRANSFER records. Money-sent questions select only recorded TRANSFER-category outflows; including transfers adds them to another analysis.",
             "allowed_values": [
               "exclude_category_transfers",
-              "include_category_transfers"
+              "include_category_transfers",
+              "category_transfers_only"
             ],
             "default": "exclude_category_transfers",
             "default_policy": "when_unspecified",
@@ -812,6 +802,10 @@
               },
               "include_category_transfers": {
                 "include_transfers": true
+              },
+              "category_transfers_only": {
+                "include_transfers": true,
+                "category_query": "TRANSFER"
               }
             },
             "evidence_phrases": {
@@ -826,7 +820,8 @@
                 "without transfers",
                 "do not include transfers",
                 "don't include transfers"
-              ]
+              ],
+              "category_transfers_only": []
             },
             "evidence_markers": [
               "include transfers",
@@ -840,12 +835,14 @@
             ]
           }
         },
-        "outcome_semantics": "Backend computes aggregates from authenticated booked records, per currency without implicit FX. Inflows are positive credits; outflows are positive spend magnitudes; all-flow is signed net. The TRANSFER category is excluded by default, but uncategorized own-account transfers may remain. Merchant groups use recorded descriptions. Recurring inflows are screening signals, not proof of salary or payer. Truncated results are marked partial.",
+        "outcome_semantics": "Backend computes aggregates from authenticated booked records, per currency without implicit FX. Inflows are positive credits; outflows are positive-magnitude debits; all-flow with analysis_mode=net_cash_flow is the signed net of booked inflows and outflows. Categorized TRANSFER rows are excluded by default to avoid counting internal account movements. Ordinary outflow analysis excludes category TRANSFER. Requests about money sent select only recorded TRANSFER-category outflows; the category does not prove that a transfer went to an external beneficiary. Explicit include_category_transfers can include those rows in another analysis. Merchant/counterparty filters are literal substrings of recorded descriptions. Recurring inflows are screening signals, not proof of salary or payer. Truncated results are marked partial.",
         "entity_extractors": {
           "merchant_query": {
             "patterns": [
-              "\\b(?:spend|spent|spending|spendings|purchase|purchases|buy|bought)\\b.{0,32}?\\b(?:on|at|from)\\s+(.+?)(?=\\s+\\b(?:this month|month to date|last month|previous month|last \\d+ days|past \\d+ days|last week|past week|year to date|this year|each month|every month|month by month|per month|monthly)\\b|[?.!,;]|$)",
-              "\\b(?:receive|received|receiving|earn|earned|paid|payment|payments)\\b.{0,48}?\\bfrom\\s+(.+?)(?=\\s+\\b(?:in\\s+the\\s+)?(?:this month|month to date|last month|previous month|last \\d+ days|past \\d+ days|last week|past week|year to date|this year|each month|every month|month by month|per month|monthly)\\b|[?.!,;]|$)"
+              "\\b(?:spend|spent|spending|spendings|purchase|purchases|buy|bought)\\b.{0,32}?\\b(?:on|at|from)\\s+(.+?)(?=\\s+\\b(?:this month|month to date|last month|previous month|last \\d+ days|past \\d+ days|last week|past week|year to date|this year|each month|every month|month by month|per month|monthly|recently)\\b|[?.!,;]|$)",
+              "\\b(?:receive|received|receiving|earn|earned|paid|payment|payments)\\b.{0,48}?\\bfrom\\s+(.+?)(?=\\s+\\b(?:in\\s+the\\s+)?(?:this month|month to date|last month|previous month|last \\d+ days|past \\d+ days|last week|past week|year to date|this year|each month|every month|month by month|per month|monthly|recently)\\b|[?.!,;]|$)",
+              "\\b(?:send|sent|transfer|transferred|pay|paid)\\b.{0,48}?\\bto\\s+(.+?)(?=\\s+\\b(?:this month|month to date|last month|previous month|last \\d+ days|past \\d+ days|last week|past week|year to date|this year|each month|every month|month by month|per month|monthly|recently)\\b|[?.!,;]|$)",
+              "\\bmy\\s+([A-Za-z][A-Za-z0-9&'. -]{0,40}?)\\s+spending\\b"
             ],
             "max_length": 80,
             "deterministic_exact_terms": [
@@ -905,13 +902,14 @@
                 "utility bill",
                 "utility bills",
                 "utilities"
-              ]
+              ],
+              "TRANSFER": []
             },
             "max_length": 40
           }
         }
       },
-      "description": "Answer questions about the customer's recorded spending and incoming payments, including totals, averages, transaction counts and breakdowns by period, merchant, category or account. Potentially recurring incoming-payment patterns are a screening signal, not proof of salary or employment.",
+      "description": "Answer questions about the customer's recorded spending, incoming payments and net cash flow, including totals, averages, transaction counts and breakdowns by period, merchant, category or account. Potentially recurring incoming-payment patterns are screening signals, not proof of salary or employment.",
       "semantic_discovery": {
         "phrases": [
           "how much did I spend",
@@ -937,7 +935,18 @@
           "do I have any spendings",
           "what are my expenses",
           "show my spending",
-          "show my expenses"
+          "show my expenses",
+          "coffee spending",
+          "did i spend anything on",
+          "did i spend anything",
+          "did i send any money",
+          "did i send money",
+          "did i send money to",
+          "how much did i send",
+          "how much did i send to",
+          "how much did i transfer",
+          "how much did i pay",
+          "and how much on"
         ],
         "keywords": [
           "transaction analysis",
@@ -958,17 +967,39 @@
           "transport",
           "transportation",
           "transit",
-          "monthly spending"
+          "monthly spending",
+          "sent",
+          "sending",
+          "outgoing transfer",
+          "outgoing transfers",
+          "salary",
+          "payroll",
+          "wages",
+          "paycheck",
+          "paycheque",
+          "income",
+          "earnings",
+          "net cash flow"
         ],
         "auto_resolve": false,
-        "minimum_score": 100
+        "minimum_score": 100,
+        "concepts": [
+          "FINANCIAL_INCOMING_ACTIVITY",
+          "FINANCIAL_RECURRING_INCOME",
+          "FINANCIAL_HISTORICAL_TRANSFER",
+          "FINANCIAL_OUTGOING_ACTIVITY",
+          "FINANCIAL_NET_CASH_FLOW"
+        ]
       },
       "outcome_semantics": ""
     },
     "TRANSFER_PREPARATION": {
       "version": "1.0.0",
       "recognition": {
-        "mode": "agent_assisted"
+        "mode": "agent_assisted",
+        "exclude_concepts": [
+          "FINANCIAL_HISTORICAL_TRANSFER"
+        ]
       },
       "execution_plan": {
         "capability": "frontend.transfer.prepare_draft",
@@ -1001,7 +1032,7 @@
           ]
         }
       },
-      "description": "Resolve the requested beneficiary against the authenticated customer contact catalogue. Ask for clarification when multiple contacts match. Open an editable draft only after one contact is uniquely resolved; preview, approval, SCA and command acceptance remain separate Kernel-controlled operations.",
+      "description": "Resolve the requested beneficiary against the authenticated customer contact catalogue. Ask for clarification when multiple contacts match. Open an editable draft only after one contact is uniquely resolved; preview, approval, SCA and command acceptance remain separate Kernel-controlled operations. This intent is only for initiating a new transfer; questions about money already sent, transferred or paid are read-only transaction-analysis requests.",
       "semantic_discovery": {
         "phrases": [
           "help me prepare a transfer",
@@ -1118,7 +1149,14 @@
           "my loans",
           "my loan balance",
           "loan overview",
-          "my loan repayment schedule"
+          "my loan repayment schedule",
+          "when is the next installment",
+          "when is the next instalment",
+          "when is my next loan installment",
+          "when is my next loan instalment",
+          "what date is my next installment",
+          "what date is my next instalment",
+          "when is my next repayment"
         ],
         "keywords": [
           "loan overview",
@@ -1463,10 +1501,10 @@
       ]
     },
     "banking.transactions.analyze": {
-      "version": "1.2.0",
+      "version": "1.3.0",
       "kind": "mcp",
       "name": "analyze_customer_transactions",
-      "description": "Analyze authenticated customer transactions using bounded filters, deterministic per-currency aggregates, optional grouping and conservative recurring-inflow screening. Read-only.",
+      "description": "Analyze authenticated customer transactions using bounded filters, deterministic per-currency aggregates, optional grouping, recurring-inflow screening and signed net-cash-flow calculation. Read-only.",
       "input_schema": {
         "type": "object",
         "properties": {
@@ -1481,6 +1519,7 @@
               "last_60_days",
               "last_90_days",
               "last_365_days",
+              "last_calendar_year",
               "this_week",
               "this_month",
               "last_month",
@@ -1555,7 +1594,8 @@
             "type": "string",
             "enum": [
               "activity",
-              "recurring_inflows"
+              "recurring_inflows",
+              "net_cash_flow"
             ],
             "default": "activity"
           },
@@ -1586,6 +1626,7 @@
               "last_60_days",
               "last_90_days",
               "last_365_days",
+              "last_calendar_year",
               "this_week",
               "this_month",
               "last_month",
@@ -1626,7 +1667,8 @@
             "type": "string",
             "enum": [
               "activity",
-              "recurring_inflows"
+              "recurring_inflows",
+              "net_cash_flow"
             ]
           },
           "measure": {
@@ -3948,9 +3990,18 @@
           "repayment",
           "affordability"
         ],
-        "personal_data_intent_id": "FINANCIAL_HEALTH_EXPLANATION",
         "customer_explanation": "Borrowing gives you money now and creates a liability you must repay later. A new loan generally increases recorded liabilities; the effect on the badge depends on how the borrowed money is held or spent, the loan balance, and the recorded assets and equity. The result should be recalculated from a current snapshot rather than guessed.",
-        "response_policy": "catalogue_direct"
+        "response_policy": "catalogue_direct",
+        "personal_data_intent_id": "FINANCIAL_HEALTH_EXPLANATION",
+        "personal_data_keywords": [
+          "my leverage",
+          "financial health",
+          "financial health badge",
+          "recorded equity",
+          "loan to equity",
+          "debt to equity",
+          "debt to assets"
+        ]
       },
       {
         "topic_id": "CREDIT_SCORE_BASICS",
@@ -4047,7 +4098,19 @@
         ],
         "personal_data_intent_id": "LOAN_INFORMATION",
         "response_policy": "catalogue_direct",
-        "customer_explanation": "A loan repayment usually contains two parts. **Principal** is the amount borrowed; the principal portion of each repayment reduces the amount still owed. **Interest** is the cost of borrowing for the period and is commonly calculated on the outstanding principal, so its share often decreases as the balance is repaid. **APR (Annual Percentage Rate)** expresses the annualised total cost of credit, including the interest and relevant mandatory fees or charges. APR is useful when comparing credit offers, provided the same assumptions and calculation basis are used. An advertised annual interest rate is not automatically the APR: fees and other required charges may make the APR different. ORAIflow can explain the concepts, but it does not infer unrecorded loan fees or contract terms."
+        "customer_explanation": "A loan repayment usually contains two parts. **Principal** is the amount borrowed; the principal portion of each repayment reduces the amount still owed. **Interest** is the cost of borrowing for the period and is commonly calculated on the outstanding principal, so its share often decreases as the balance is repaid. **APR (Annual Percentage Rate)** expresses the annualised total cost of credit, including the interest and relevant mandatory fees or charges. APR is useful when comparing credit offers, provided the same assumptions and calculation basis are used. An advertised annual interest rate is not automatically the APR: fees and other required charges may make the APR different. ORAIflow can explain the concepts, but it does not infer unrecorded loan fees or contract terms.",
+        "personal_data_keywords": [
+          "next loan",
+          "next installment",
+          "next instalment",
+          "upcoming installment",
+          "upcoming instalment",
+          "loan repayment schedule",
+          "my loan balance",
+          "outstanding loan balance",
+          "monthly loan payment",
+          "loan due date"
+        ]
       },
       {
         "topic_id": "BUDGETING_AND_CASH_FLOW",
@@ -4612,5 +4675,310 @@
       "outcome"
     ],
     "additionalProperties": false
+  },
+  "semantic_concepts": {
+    "FINANCIAL_INCOMING_ACTIVITY": {
+      "description": "A question about money received or earned, routed to read-only transaction analysis.",
+      "priority": 20,
+      "match": {
+        "all_of": [
+          [
+            "receive",
+            "received",
+            "receiving",
+            "earn",
+            "earned",
+            "get paid",
+            "got paid",
+            "money coming in",
+            "incoming payment",
+            "deposit",
+            "deposits",
+            "income"
+          ],
+          [
+            "did i",
+            "have i",
+            "how much",
+            "what is",
+            "what was",
+            "show",
+            "recent",
+            "recently",
+            "last"
+          ]
+        ],
+        "none_of": [
+          "explain how to",
+          "how do i",
+          "what does",
+          "definition of",
+          "define",
+          "should i",
+          "could i",
+          "would i",
+          "can i",
+          "will i",
+          "going to",
+          "what is salary",
+          "what is income",
+          "what does income mean",
+          "income definition",
+          "define income"
+        ]
+      },
+      "routes": {
+        "TRANSACTION_ANALYSIS": {
+          "score": 1140,
+          "slots": {
+            "flow": "inflows"
+          }
+        }
+      }
+    },
+    "FINANCIAL_RECURRING_INCOME": {
+      "description": "A question about the customer's recorded salary, payroll or other recurring-income pattern.",
+      "priority": 30,
+      "match": {
+        "all_of": [
+          [
+            "salary",
+            "payroll",
+            "wages",
+            "paycheck",
+            "regular income",
+            "recurring income",
+            "my pay"
+          ],
+          [
+            "receive",
+            "received",
+            "receiving",
+            "earn",
+            "earned",
+            "get paid",
+            "got paid",
+            "paid",
+            "did i",
+            "have i",
+            "how much",
+            "what is",
+            "what was",
+            "show",
+            "recent",
+            "recently",
+            "last",
+            "payment",
+            "payments"
+          ]
+        ],
+        "none_of": [
+          "salary negotiation",
+          "salary expectation",
+          "salary expectations",
+          "job offer",
+          "define salary",
+          "what does salary mean",
+          "explain salary",
+          "should i",
+          "could i",
+          "would i",
+          "can i",
+          "will i",
+          "going to",
+          "what is salary",
+          "salary negotiation advice"
+        ]
+      },
+      "routes": {
+        "TRANSACTION_ANALYSIS": {
+          "score": 1160,
+          "slots": {
+            "flow": "inflows",
+            "analysis_mode": "recurring_inflows"
+          }
+        }
+      }
+    },
+    "FINANCIAL_HISTORICAL_TRANSFER": {
+      "description": "A question about outgoing transfers already recorded in transaction history; never a new transfer instruction.",
+      "priority": 40,
+      "match": {
+        "all_of": [
+          [
+            "send",
+            "sent money",
+            "transfer",
+            "transferred money",
+            "transfer money",
+            "money sent",
+            "money transferred",
+            "transfers",
+            "outgoing transfer",
+            "outgoing transfers"
+          ],
+          [
+            "did i",
+            "have i",
+            "did we",
+            "have we",
+            "i sent",
+            "we sent",
+            "i transferred",
+            "we transferred",
+            "how much",
+            "recent",
+            "recently",
+            "last",
+            "show",
+            "list",
+            "history",
+            "was",
+            "were"
+          ]
+        ],
+        "none_of": [
+          "should i",
+          "could i",
+          "would i",
+          "can i",
+          "how do i",
+          "need to send",
+          "need to transfer",
+          "want to send",
+          "want to transfer",
+          "prepare a transfer",
+          "new transfer",
+          "schedule a transfer",
+          "including transfer",
+          "including transfers",
+          "spending including transfers",
+          "spend including transfers",
+          "include transfers in spending",
+          "will i",
+          "going to",
+          "plan to send",
+          "plan to transfer",
+          "intend to send",
+          "intend to transfer"
+        ]
+      },
+      "routes": {
+        "TRANSACTION_ANALYSIS": {
+          "score": 1180,
+          "slots": {
+            "flow": "outflows",
+            "transfer_scope": "category_transfers_only"
+          }
+        }
+      }
+    },
+    "FINANCIAL_OUTGOING_ACTIVITY": {
+      "description": "A question about spending or other outgoing cash activity already recorded in transaction history.",
+      "priority": 10,
+      "match": {
+        "all_of": [
+          [
+            "spend",
+            "spent",
+            "spending",
+            "purchase",
+            "purchases",
+            "bought",
+            "expenses",
+            "expense",
+            "withdrawal",
+            "withdrawals",
+            "outflow",
+            "outflows",
+            "paid for"
+          ],
+          [
+            "did i",
+            "have i",
+            "how much",
+            "what was",
+            "what is",
+            "show",
+            "list",
+            "total",
+            "average",
+            "recent",
+            "recently",
+            "last",
+            "this month",
+            "last month",
+            "and"
+          ]
+        ],
+        "none_of": [
+          "should i",
+          "could i",
+          "would i",
+          "can i",
+          "how do i",
+          "how to",
+          "will i",
+          "going to",
+          "plan to spend",
+          "budget for",
+          "net cash flow",
+          "cash flow forecast"
+        ]
+      },
+      "routes": {
+        "TRANSACTION_ANALYSIS": {
+          "score": 1120,
+          "slots": {
+            "flow": "outflows"
+          }
+        }
+      }
+    },
+    "FINANCIAL_NET_CASH_FLOW": {
+      "description": "Personal calculation of signed booked inflows and outflows over a period.",
+      "priority": 50,
+      "match": {
+        "all_of": [
+          [
+            "net cash flow",
+            "net cash movement"
+          ],
+          [
+            "what was",
+            "what is my",
+            "how much",
+            "show",
+            "calculate",
+            "work out",
+            "tell me"
+          ]
+        ],
+        "none_of": [
+          "what does net cash flow mean",
+          "definition of net cash flow",
+          "explain net cash flow",
+          "explain cash flow",
+          "help me understand cash flow",
+          "how do i improve cash flow",
+          "how can i improve cash flow",
+          "cash flow forecast",
+          "forecast my cash flow",
+          "plan my cash flow",
+          "budget my cash flow",
+          "cash flow budgeting",
+          "should i improve cash flow"
+        ]
+      },
+      "routes": {
+        "TRANSACTION_ANALYSIS": {
+          "score": 1190,
+          "slots": {
+            "flow": "all",
+            "analysis_mode": "net_cash_flow"
+          }
+        }
+      }
+    }
   }
 }

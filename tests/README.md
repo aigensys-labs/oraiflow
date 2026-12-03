@@ -9,7 +9,7 @@ uv run pytest -q
 make quality
 ```
 
-The suite covers OCCF registry/schema conformance, semantic interpretation validation, shared conversation resolution, planner compilation, task/workflow continuity, capability boundaries, transaction analysis, grounded result handling and backend policy. The contextual-resolution tests cover deterministic fast paths, intentional abstention to the existing interpreter, competing profiles, active context references, candidate membership and model-context allowlists. Frontend behavior tests use Node's built-in runner; run the registered frontend tests with the commands in CI or:
+The suite covers OCCF registry/schema conformance, semantic interpretation validation, shared conversation resolution, planner compilation, task/workflow continuity, capability boundaries, transaction analysis, grounded result handling and backend policy. `tests/test_compositional_financial_analysis.py` verifies calendar-year versus rolling-year semantics, income/transfer separation, incompatible compound financial events, and multi-hop category follow-ups that preserve field-level source evidence. The contextual-resolution tests cover deterministic fast paths, intentional abstention to the existing interpreter, competing profiles, active context references, candidate membership and model-context allowlists. Frontend behavior tests use Node's built-in runner; run the registered frontend tests with the commands in CI or:
 
 ```bash
 node --test apps/web/src/*.test.js
@@ -23,7 +23,17 @@ A PostgreSQL-specific JSONB test is skipped unless `TEST_DATABASE_URL` is set. P
 
 ## Contract conformance
 
-The registry is canonical at `shared/contracts/registry.json`. After a contract change:
+The registry is canonical at `shared/contracts/registry.json`. `tests/test_knowledge_documentation_alignment.py` also checks that the public route-priority table, all conversation-resolution profiles, registry/policy versions and factual loan-schedule guidance stay aligned with their machine-readable owners. These checks cover public documentation contracts, not customer-facing copy snapshots.
+
+For compositional financial-analysis changes, run the focused plan-conformance set as well:
+
+```bash
+uv run --locked pytest -q tests/test_compositional_financial_analysis.py tests/test_semantic_concept_conformance.py tests/test_semantic_planner_regressions.py tests/test_task_interpretation.py tests/test_task_planner.py tests/test_mcp_transaction_analysis.py
+```
+
+This set compares normalized plans and verified period boundaries, not only intent-candidate presence. It checks that previous-calendar-year wording differs from a rolling 365-day window; incoming activity defaults to excluding recorded `TRANSFER` rows; conflicting inflow/outflow requests are stopped before capability scheduling; and each multi-hop filter delta retains only prior fields that still have evidence traceable to customer-authored messages.
+
+After a contract change:
 
 ```bash
 uv run --locked python scripts/generate_contracts.py
@@ -40,6 +50,25 @@ uv run --locked pytest -q tests/test_conversation_resolution.py tests/test_navig
 ```
 
 This validates deterministic resolver behavior and contract wiring; it does not replace configured-provider multi-turn browser acceptance.
+
+## Transfer ownership and replay regressions
+
+The transfer replay contract is covered at three levels:
+
+- `tests/test_transfer_replay_store.py` checks atomic per-turn idempotency, one-active-draft-per-thread admission, isolation between threads, terminal close behavior, pending/open retention and rejection of missing conversation identity.
+- `tests/test_agui_transfer_owner_contract.py` checks the AG-UI adapter preserves the runtime thread owner and that browser snapshot recovery remains contract-driven and fail-closed.
+- `tests/test_agent_component_contracts.py` exercises workflow continuation, a second request in the same thread, an unrelated thread, stale browser state, restart recovery, customer-visible block messages and replay barriers.
+
+Run the focused set with:
+
+```bash
+uv run --locked pytest -q \
+  tests/test_transfer_replay_store.py \
+  tests/test_agui_transfer_owner_contract.py \
+  tests/test_agent_component_contracts.py
+```
+
+The Agent component module requires the runtime dependencies declared in `pyproject.toml`; a local collection failure due to missing LangChain/LangGraph dependencies is an environment limitation, not a passing test result. The full GitHub Actions backend job collects the complete suite.
 
 ## End-to-end smoke paths
 

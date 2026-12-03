@@ -19,6 +19,7 @@ The policy does **not** define the actual capability schemas, arguments, custome
 | Concern | Canonical owner | Policy role |
 |---|---|---|
 | Intent IDs and semantic meaning | OCCF `intents` | References registered intent IDs via the compiled map |
+| Cross-intent semantic concepts | OCCF `semantic_concepts` | Shared compositional evidence for discovery and slot interpretation; never grants execution authority |
 | Capability IDs, schemas, effects, permissions | OCCF `capabilities` | Describes the safe capability surface; never duplicates schemas |
 | Presentation and frontend action contracts | OCCF `presentations` / `capabilities` | Describes the runtime owner, not UI implementation |
 | Academy, Knowledge and workspace content | OCCF application catalogues | Identifies resource classes; content is retrieved from its owner |
@@ -42,7 +43,7 @@ A new customer message can require a new semantic assessment. Internal workflow 
 
 ## Policy file
 
-The current policy is `oraiflow.default`, revision `3`, in `shared/contracts/decision_routing.json`. It is validated by `shared/contracts/decision_routing.py` using strict Pydantic models (`extra="forbid"`). Its human-facing JSON Schema is published at `shared/contracts/decision_routing.schema.json`, generated from the same Pydantic model rather than maintained as a second contract. The file configures pre-assessment routes, task dispatch, interpreter constraints and contextual-resolution profiles; it does not duplicate OCCF capability schemas or authorize execution.
+The current policy is `oraiflow.default`, revision `5`, in `shared/contracts/decision_routing.json`. It is validated by `shared/contracts/decision_routing.py` using strict Pydantic models (`extra="forbid"`). Its human-facing JSON Schema is published at `shared/contracts/decision_routing.schema.json`, generated from the same Pydantic model rather than maintained as a second contract. The file configures pre-assessment routes, task dispatch, interpreter constraints and contextual-resolution profiles; it does not duplicate OCCF capability schemas or authorize execution.
 
 ### `pre_assessment_routes`
 
@@ -90,7 +91,7 @@ The same policy also configures the shared contextual resolution mechanism in `s
 3. The interpreter returns a typed `conversation_resolution` decision referencing the exact active context.
 4. The runtime validates that reference and the action against the context profile before handing off to the existing domain/task owner.
 
-Profiles distinguish `assistant_offer`, `pending_task`, `navigation_destination`, `navigation_confirmation`, `contact_selection` and `active_topic`. Destination selection and confirmation are separate interaction stages under the same navigation domain: an exact registered workspace choice can resolve deterministically; an indirect description is presented with registered workspace choices to the existing structured interpreter. Any model-selected destination must match a supplied candidate ID and is revalidated against the live workspace registry before the normal navigation action is emitted. Each declares permitted context types, deterministic strategies/actions, LLM outcomes and an allow-list of `model_context_fields`. The field allowlist prevents runtime-only capability IDs, tool names, action IDs and executable arguments from leaking into model-visible context. The LLM decision is semantic only and never grants execution or financial authority.
+Profiles distinguish `assistant_offer`, `pending_task`, `navigation_destination`, `navigation_confirmation`, `contact_selection`, `active_topic` and `recent_result`. Destination selection and confirmation are separate interaction stages under the same navigation domain: an exact registered workspace choice can resolve deterministically; an indirect description is presented with registered workspace choices to the existing structured interpreter. Any model-selected destination must match a supplied candidate ID and is revalidated against the live workspace registry before the normal navigation action is emitted. The `recent_result` profile carries only a bounded semantic summary of the immediately preceding completed transaction-analysis read so an elliptical follow-up can be interpreted. It is not a pending task and never carries prior tool calls, executable arguments, permissions or result payloads; a follow-up always creates a fresh read. Complete independently-resolvable requests retain their normal deterministic read path even when recent-result context exists. Each profile declares permitted context types, deterministic strategies/actions, LLM outcomes and an allow-list of `model_context_fields`. The field allowlist prevents runtime-only capability IDs, tool names, action IDs and executable arguments from leaking into model-visible context. The LLM decision is semantic only and never grants execution or financial authority.
 
 See [Contextual Conversation Resolution](CONVERSATION-RESOLUTION.md) for the full lifecycle, context types, source ownership and acceptance tests.
 

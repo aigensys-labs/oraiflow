@@ -144,7 +144,7 @@ def test_decision_map_is_derived_from_occf_and_contains_no_duplicate_phrase_pars
         "highest_balance",
         "lowest_balance",
     ]
-    assert decision_map["policy"]["registry_version"] == "1.5.25"
+    assert decision_map["policy"]["registry_version"] == "1.5.32"
     assert decision_map["policy"]["schema_version"] == "1.0.0"
     assert "workflow_rule" in decision_map
     assert "The runtime maps validated intent" in " ".join(decision_map["authority_rules"])
@@ -175,6 +175,12 @@ def test_prompt_map_honors_human_route_priority_and_task_confidence_profiles():
     assert dispatch["workflow"]["applicable_confidence_dimensions"] == ["intent", "slot", "entity"]
     assert dispatch["workflow"]["low_confidence_behavior"] == "preserve_workflow_and_clarify"
     assert dispatch["resource"]["low_confidence_behavior"] == "clarify_resource_or_topic"
+
+
+def test_factual_loan_reads_precede_general_academy_education():
+    routes = ordered_pre_assessment_routes(load_decision_routing_policy())
+    priorities = {route.handler: route.priority for route in routes}
+    assert priorities["canonical_read"] > priorities["academy_education"]
 
 
 def test_intent_task_classes_are_derived_from_registered_execution_plans():
@@ -216,6 +222,8 @@ def test_compact_decision_map_is_injected_as_the_single_authoritative_catalogue(
     assert "newest" in selector["description"]
     assert "argument_mappings" not in selector
     assert "Task resolution NEEDS_CLARIFICATION is a provisional assessment" in prompt
+    assert "A question about whether, how much or when the customer sent" in prompt
+    assert "asks about a transfer that already happened" in prompt
     assert (
         "the payment I made most recently" not in prompt
     )  # The model must generalize, not memorize one phrase.

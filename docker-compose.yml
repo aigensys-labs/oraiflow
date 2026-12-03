@@ -115,6 +115,7 @@ services:
       LANGGRAPH_STRICT_MSGPACK: ${LANGGRAPH_STRICT_MSGPACK:-true}
       DEMO_USER_ID: ${DEMO_USER_ID:-user-001}
       DEMO_DISPLAY_NAME: ${DEMO_DISPLAY_NAME:-Alex Morgan}
+      ORAI_BUSINESS_TIMEZONE: ${ORAI_BUSINESS_TIMEZONE:-Europe/Prague}
       LLM_PROVIDER: ${LLM_PROVIDER:-demo}
       LLM_EXTERNAL_DATA_APPROVED: ${LLM_EXTERNAL_DATA_APPROVED:-false}
       LLM_MODEL: ${LLM_MODEL:-gpt-oss:20b}
@@ -184,6 +185,7 @@ services:
       <<: *database-env
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
       DEMO_WORKSPACE_NAME: ${DEMO_WORKSPACE_NAME:-Atlas Fintech}
+      ORAI_BUSINESS_TIMEZONE: ${ORAI_BUSINESS_TIMEZONE:-Europe/Prague}
       DEMO_POLICY_VERSION: ${DEMO_POLICY_VERSION:-demo-transfer-policy-v1}
       PREVIEW_TTL_MINUTES: ${PREVIEW_TTL_MINUTES:-5}
       PREVIEW_SIGNING_SECRET: ${PREVIEW_SIGNING_SECRET:-local-preview-signing-secret-change-me}

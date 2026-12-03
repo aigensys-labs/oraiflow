@@ -25,7 +25,11 @@ The schedule is generated with decimal arithmetic and rounded to euro minor unit
 
 ## What the agent can do
 
-The agent may explain principal versus interest, amortization, instalments, total illustrative repayment, and why actual terms depend on the customer's agreement. It can compare the schedule values transparently. It must explain that dates are illustrative and cannot assert that an instalment is due, paid, late or overdue. General financial-literacy help may discuss keeping enough liquid money for essentials, the effect of fees and the need to read the loan agreement.
+Factual questions about the customer's recorded loans use the registered `LOAN_INFORMATION` intent and the authenticated, read-only MCP capability `banking.loans.overview`. The read can return loan terms and the recorded installment schedule; it does not rely on an Academy article or model-inferred loan facts.
+
+For a clear next-installment question (for example, “When is my next loan installment?”), the response selects the earliest scheduled installment whose due date is after the current business date and returns its installment number, date and recorded payment amount. If there is no future schedule row, it says so rather than choosing a past installment. If no loan record is available, the response says that no date or amount can be provided. Because the demo marks payment tracking as `NOT_TRACKED`, the assistant cannot say whether a past installment was paid, missed, late or overdue.
+
+General educational questions are a separate experience. When the customer asks what principal, interest, amortization or APR means, Academy may explain those concepts. A factual schedule request should not be replaced or padded with generic loan education; combine the two only when the customer asks for both. The assistant may compare recorded illustrative values transparently, but must state that dates and terms are illustrative and actual terms depend on the customer's agreement.
 
 ## What the agent cannot do
 
