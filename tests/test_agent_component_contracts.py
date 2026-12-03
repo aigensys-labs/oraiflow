@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -1060,7 +1061,10 @@ def test_transfer_replay_scope_uses_runtime_thread_id_and_never_global_default()
         "conversation:current-user-message",
         "current-user-message",
     )
-    assert _transfer_replay_scope({"messages": [HumanMessage("hello")]}, None)[0] == ""
+    # Explicitly omit the ID: newer LangChain versions assign one by default.
+    idless_root = HumanMessage("hello", id=None)
+    assert idless_root.id is None
+    assert _transfer_replay_scope({"messages": [idless_root]}, None)[0] == ""
 
 
 def test_non_transfer_message_without_thread_identity_is_not_misclassified_as_transfer():
@@ -1624,10 +1628,14 @@ def test_personal_loan_installment_read_returns_the_next_fact_without_academy_ed
 
     answer = _academy_personal_data_response_step(resumed)
     assert answer is not None
-    expected_due_date = date.fromisoformat(loan["first_due_date"])
+    next_installment = loan["installments"][0]
+    expected_due_date = date.fromisoformat(next_installment["due_date"])
     expected_due_label = f"{expected_due_date.day} {expected_due_date.strftime('%B %Y')}"
+    expected_payment = (
+        f"{loan['currency']} " f"{Decimal(next_installment['payment_minor']) / Decimal(100):,.2f}"
+    )
     assert expected_due_label in answer.content
-    assert "EUR 223.73" in answer.content
+    assert expected_payment in answer.content
     assert "payment completion is not tracked" in answer.content
     assert "Principal is the amount borrowed" not in answer.content
     assert "APR expresses" not in answer.content
