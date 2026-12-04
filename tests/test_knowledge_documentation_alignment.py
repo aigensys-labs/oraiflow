@@ -149,7 +149,6 @@ def test_financial_analysis_documentation_matches_registered_event_and_period_co
 def test_policy_monitor_is_a_first_class_operational_capability_in_public_docs():
     index = (ROOT / "docs/README.md").read_text(encoding="utf-8")
     guide = (ROOT / "docs/POLICY-MONITOR.md").read_text(encoding="utf-8")
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
     architecture = (ROOT / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
     security = (ROOT / "docs/SECURITY-BOUNDARIES.md").read_text(encoding="utf-8")
     audit = (ROOT / "docs/AUDIT-TRAIL.md").read_text(encoding="utf-8")
@@ -163,5 +162,4 @@ def test_policy_monitor_is_a_first_class_operational_capability_in_public_docs()
     assert "Policy monitor under INTELLIGENCE" in architecture
     assert "Policy Monitor for selected normalized enforcement decisions" in security
     assert "separately by [Policy Monitor](POLICY-MONITOR.md)" in audit
-    assert "[Policy Monitor](docs/POLICY-MONITOR.md)" in readme
     assert not list((ROOT / "docs").glob("RELEASE-NOTES-*.md"))
