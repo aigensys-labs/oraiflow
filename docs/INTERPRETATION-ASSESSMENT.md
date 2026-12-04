@@ -1,6 +1,6 @@
 # Interpretation Assessment — current protocol
 
-**OCCF registry:** `1.5.32`
+**OCCF registry:** `1.5.33`
 
 ## Purpose and authority boundary
 

@@ -49,8 +49,48 @@ def test_read_executor_strips_interpretation_transport_before_connector_call():
     assert result["evidence"]["provider_trace_id"] == "provider-trace"
 
 
-def test_read_executor_rejects_invalid_input_without_calling_connector():
+def test_read_executor_records_successful_empty_read_as_allowed(monkeypatch):
+    decisions = []
+    import services.agent_runtime.capability_execution as module
+
+    monkeypatch.setattr(
+        module, "emit_agent_policy_decision", lambda **values: decisions.append(values)
+    )
+
+    async def connector(_name, _arguments):
+        return _empty_transactions_envelope("provider-empty-trace")
+
+    raw = asyncio.run(
+        execute_read_capability(
+            "get_recent_transactions",
+            {"limit": 6},
+            connector=connector,
+            trace_id_provider=lambda: "runtime-trace",
+        )
+    )
+
+    assert json.loads(raw)["outcome"] == "EMPTY"
+    assert decisions == [
+        {
+            "decision_point": "occf.capability_execution",
+            "policy_id": "occf.capability_execution_policy",
+            "requested_action": "banking.transactions.recent",
+            "outcome": "ALLOWED",
+            "reason_code": "READ_COMPLETED_EMPTY",
+            "trace_id": "runtime-trace",
+        }
+    ]
+
+
+def test_read_executor_rejects_invalid_input_without_calling_connector(monkeypatch):
     calls = []
+    decisions = []
+
+    import services.agent_runtime.capability_execution as module
+
+    monkeypatch.setattr(
+        module, "emit_agent_policy_decision", lambda **values: decisions.append(values)
+    )
 
     async def connector(name, arguments):
         calls.append((name, arguments))
@@ -69,10 +109,19 @@ def test_read_executor_rejects_invalid_input_without_calling_connector():
     assert calls == []
     assert result["outcome"] == "INVALID_INPUT"
     assert result["error"]["code"] == "INVALID_INPUT"
+    assert decisions[0]["outcome"] == "DENIED"
+    assert decisions[0]["reason_code"] == "INVALID_INPUT_SCHEMA"
 
 
-def test_read_executor_does_not_retry_application_tool_errors():
+def test_read_executor_does_not_retry_application_tool_errors(monkeypatch):
     calls = []
+    decisions = []
+
+    import services.agent_runtime.capability_execution as module
+
+    monkeypatch.setattr(
+        module, "emit_agent_policy_decision", lambda **values: decisions.append(values)
+    )
 
     async def connector(name, arguments):
         calls.append((name, arguments))
@@ -91,6 +140,34 @@ def test_read_executor_does_not_retry_application_tool_errors():
     assert len(calls) == 1
     assert result["outcome"] == "REJECTED"
     assert result["error"] == {"code": "MCP_TOOL_EXECUTION_FAILED", "retryable": False}
+    assert decisions[0]["outcome"] == "ERROR"
+    assert decisions[0]["reason_code"] == "MCP_TOOL_EXECUTION_FAILED"
+
+
+def test_read_executor_rejects_invalid_connector_payload_and_records_reason(monkeypatch):
+    decisions = []
+    import services.agent_runtime.capability_execution as module
+
+    monkeypatch.setattr(
+        module, "emit_agent_policy_decision", lambda **values: decisions.append(values)
+    )
+
+    async def connector(_name, _arguments):
+        return "not-json"
+
+    raw = asyncio.run(
+        execute_read_capability(
+            "get_recent_transactions",
+            {"limit": 6},
+            connector=connector,
+            trace_id_provider=lambda: "runtime-trace",
+        )
+    )
+
+    result = json.loads(raw)
+    assert result["outcome"] == "INVALID_RESPONSE"
+    assert decisions[0]["outcome"] == "DENIED"
+    assert decisions[0]["reason_code"] == "INVALID_CONNECTOR_ENVELOPE"
 
 
 def test_read_executor_retries_only_the_registered_idempotent_transport_failure():

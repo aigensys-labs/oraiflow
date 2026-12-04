@@ -144,7 +144,7 @@ def test_decision_map_is_derived_from_occf_and_contains_no_duplicate_phrase_pars
         "highest_balance",
         "lowest_balance",
     ]
-    assert decision_map["policy"]["registry_version"] == "1.5.32"
+    assert decision_map["policy"]["registry_version"] == "1.5.33"
     assert decision_map["policy"]["schema_version"] == "1.0.0"
     assert "workflow_rule" in decision_map
     assert "The runtime maps validated intent" in " ".join(decision_map["authority_rules"])
@@ -229,7 +229,8 @@ def test_compact_decision_map_is_injected_as_the_single_authoritative_catalogue(
     )  # The model must generalize, not memorize one phrase.
     # The new decision map stays materially smaller than the old full catalogue
     # projection (which included every phrase, keyword and complete topic text).
-    assert len(json.dumps(decision_map, ensure_ascii=False)) < 24_000
+    assert "Policy monitor" in decision_map["resources"]["navigation_pages"]
+    assert len(json.dumps(decision_map, ensure_ascii=False)) < 24_500
     transaction_intent = next(
         item for item in decision_map["intents"] if item["intent_id"] == "TRANSACTION_ANALYSIS"
     )

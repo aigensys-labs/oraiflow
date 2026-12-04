@@ -135,3 +135,9 @@ Compose runs Temporal in development mode with history in `/tmp/temporal.db` ins
 ## Illustrative loan demo
 
 Illustrative demo-loan data is disabled by default. Set `DEMO_LOAN_ENABLED=true` to opt into the synthetic EUR 5,000 demonstration liability (or configure `DEMO_LOAN_PRINCIPAL_MINOR`, `DEMO_LOAN_APR_BPS` and `DEMO_LOAN_TERM_MONTHS`). When disabled, existing demo rows are preserved in storage but hidden from the customer Loans API/MCP response and excluded from Financial Health calculations. These values are illustrative, not a real credit agreement or offer; payment status is not tracked and no reminder or repayment capability exists. See [Loan account and repayment education](LOAN-ACCOUNT.md).
+
+## FastAPI native telemetry compatibility
+
+ORAIflow requires `fastapi>=0.142` because this release uses FastAPI's explicit native telemetry configuration. The API, Agent Runtime and MCP applications set `telemetry={"logs": False}`. This disables FastAPI's built-in OpenTelemetry log signal, whose current implementation calls the OpenTelemetry logger API using a positional signature that is incompatible with OpenTelemetry API 1.46.0 and later.
+
+This setting does **not** disable ORAIflow's Python structured application logs or Policy Monitor decision events. FastAPI tracing and metrics remain independently configurable; only the native FastAPI log signal is disabled. ORAIflow does not pin OpenTelemetry or commit a dependency lockfile as part of this compatibility fix.

@@ -1,6 +1,6 @@
 # Transaction analysis — OCCF capability
 
-**OCCF registry:** `1.5.32`
+**OCCF registry:** `1.5.33`
 
 **Intent contract:** `TRANSACTION_ANALYSIS` `1.4.0`
 **Capability contract:** `banking.transactions.analyze` `1.3.0`

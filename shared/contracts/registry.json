@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "registry_version": "1.5.32",
+  "registry_version": "1.5.33",
   "description": "Canonical ORAIflow contract registry. This file is the language-neutral source of truth for capability inputs/outputs, execution semantics, presentation bindings and non-agent-callable Kernel boundaries.",
   "intents": {
     "LATEST_TRANSACTION_DETAIL": {
@@ -3685,7 +3685,8 @@
         "Academy",
         "Knowledge",
         "AI assistant",
-        "Controls & audit"
+        "Controls & audit",
+        "Policy monitor"
       ],
       "aliases": {
         "overview": "Overview",
@@ -3711,6 +3712,11 @@
         "audit trail": "Controls & audit",
         "governance": "Controls & audit",
         "security": "Controls & audit",
+        "policy monitor": "Policy monitor",
+        "policy monitoring": "Policy monitor",
+        "decision monitor": "Policy monitor",
+        "decision monitoring": "Policy monitor",
+        "enforcement monitor": "Policy monitor",
         "contacts": "Contacts",
         "contact": "Contacts",
         "beneficiaries": "Contacts",
@@ -3924,6 +3930,22 @@
         "limitations": [
           "The demo shows synthetic audit data",
           "It is not a substitute for an institution’s complete regulatory audit and monitoring platform"
+        ]
+      },
+      "Policy monitor": {
+        "purpose": "An operational view of normalized policy decisions emitted by existing ORAIflow enforcement boundaries.",
+        "value": "Understand how authorization, contract, replay and workflow controls behave across the system.",
+        "features": [
+          "Decision counts and activity trends",
+          "Allowed, denied, suppressed and input-required outcomes",
+          "Policy decision event explorer with trace and workflow correlation",
+          "Tenant-scoped operational telemetry"
+        ],
+        "limitations": [
+          "Telemetry is best-effort and does not authorize or block financial operations",
+          "Events represent observable enforcement decisions, not hypothetical model actions",
+          "Operational telemetry is separate from the tamper-evident financial audit trail",
+          "The local demo identity is not production administrator authentication"
         ]
       }
     },
@@ -4171,7 +4193,7 @@
         "response_policy": "catalogue_direct"
       }
     ],
-    "workspace_catalogue_version": "1.1.0",
+    "workspace_catalogue_version": "1.2.0",
     "academy_catalogue_version": "1.2.1",
     "turn_outcome_contract_version": "1.2.0",
     "transfer_source_preference_aliases": {

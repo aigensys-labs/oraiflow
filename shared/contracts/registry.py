@@ -114,6 +114,7 @@ def get_registry() -> dict[str, Any]:
         "1.5.30",
         "1.5.31",
         "1.5.32",
+        "1.5.33",
     }
     if registry.get("registry_version") not in supported_versions:
         raise RuntimeError("Unsupported ORAIflow contract registry version")

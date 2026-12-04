@@ -10,9 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 appuser
 
-# pyproject.toml is the dependency source of truth. The release candidate does
-# not yet ship uv.lock; resolve it during build until maintainers commit the
-# reviewed lockfile, after which `uv lock` can be removed from this layer.
+# pyproject.toml is the dependency source of truth. Do not commit uv.lock:
+# resolve the dependency graph afresh for each image build, then install from
+# the ephemeral build-local lock created in this layer.
 COPY pyproject.toml README.md ./
 RUN pip install --no-cache-dir uv==0.10.0 \
     && uv lock \

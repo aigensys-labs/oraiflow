@@ -1,6 +1,6 @@
 # Shared Semantic Concepts
 
-**OCCF registry:** `1.5.32`
+**OCCF registry:** `1.5.33`
 
 ORAIflow uses registry-owned compositional semantic concepts to keep intent discovery, semantic slot evidence and planning aligned. This avoids separate, drifting lists of discovery phrases, slot markers and cross-intent exclusions. The canonical definitions live in `shared/contracts/registry.json` under `semantic_concepts`.
 

@@ -49,7 +49,7 @@ function readUiSettings() {
       fontSize: ['small', 'standard', 'large'].includes(saved.fontSize) ? saved.fontSize : DEFAULT_UI_SETTINGS.fontSize,
       density: ['comfortable', 'compact'].includes(saved.density) ? saved.density : DEFAULT_UI_SETTINGS.density,
       theme: ['black', 'navy', 'modern-white', 'silver'].includes(saved.theme) ? saved.theme : DEFAULT_UI_SETTINGS.theme,
-      defaultWorkspace: ['Overview', 'Accounts', 'Payments', 'Loans', 'Cards', 'Contacts', 'Activity', 'Academy', 'Knowledge', 'AI assistant', 'Controls & audit'].includes(saved.defaultWorkspace) ? saved.defaultWorkspace : DEFAULT_UI_SETTINGS.defaultWorkspace,
+      defaultWorkspace: ['Overview', 'Accounts', 'Payments', 'Loans', 'Cards', 'Contacts', 'Activity', 'Academy', 'Knowledge', 'AI assistant', 'Controls & audit', 'Policy monitor'].includes(saved.defaultWorkspace) ? saved.defaultWorkspace : DEFAULT_UI_SETTINGS.defaultWorkspace,
       reducedMotion: saved.reducedMotion === true,
     }
   } catch { return { ...DEFAULT_UI_SETTINGS } }
@@ -1127,6 +1127,79 @@ function ControlsPage({ events, verification, total, page, onPageChange, onRefre
   </>
 }
 
+function PolicyMonitorPage({ data, error, loading, filters, onFilterChange, onPageChange, onRefresh, page }) {
+  const pageSize = data?.limit || 25
+  const total = data?.total || 0
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  const summary = data?.summary || {}
+  const activity = data?.activity || []
+  const bucketUnit = data?.bucket_unit || 'hour'
+  const periodLabel = data?.hours === 168 ? '7 days' : '24 hours'
+  const bucketLabel = bucketUnit === 'day' ? 'Daily' : 'Hourly'
+  const maxBucket = Math.max(1, ...activity.map((item) => Number(item.total) || 0))
+  return <>
+    <PageIntro workspaceId="Policy monitor" eyebrow="INTELLIGENCE · GOVERNANCE" title="Policy monitor" description="Monitor decisions emitted by ORAIflow’s existing enforcement boundaries. Operational telemetry is separate from the tamper-evident financial audit trail." action={<button className="secondary-button" onClick={onRefresh} disabled={loading}><RefreshCw size={15} /> {loading ? 'Loading…' : 'Refresh'}</button>} />
+    {loading && !data && !error ? <section className="workspace-card" aria-live="polite"><div className="empty-state"><p>Loading policy decisions…</p></div></section> : error ? <section className="workspace-card" role="alert"><h2>Policy telemetry unavailable</h2><p>{error}</p><p>The rest of ORAIflow remains available. Check the API and policy-decision telemetry migration.</p><button className="secondary-button" onClick={onRefresh}>Retry</button></section> : <>
+      <div className="policy-monitor-metrics">
+        <section className="workspace-card policy-monitor-metric"><span>RECORDED DECISIONS</span><strong>{summary.total ?? 0}</strong><small>Observed at instrumented boundaries · {periodLabel}</small></section>
+        <section className="workspace-card policy-monitor-metric is-allowed"><span>ALLOWED</span><strong>{summary.allowed ?? 0}</strong><small>Observed permitted outcomes</small></section>
+        <section className="workspace-card policy-monitor-metric is-denied"><span>DENIED</span><strong>{summary.denied ?? 0}</strong><small>Rejected by an enforcement boundary</small></section>
+        <section className="workspace-card policy-monitor-metric is-suppressed"><span>SUPPRESSED</span><strong>{summary.suppressed ?? 0}</strong><small>Duplicate or replayed actions</small></section>
+        <section className="workspace-card policy-monitor-metric is-input"><span>NEEDS INPUT</span><strong>{summary.requires_input ?? 0}</strong><small>Workflow requires customer clarification</small></section>
+        <section className="workspace-card policy-monitor-metric is-error"><span>ERRORS</span><strong>{summary.errors ?? 0}</strong><small>Observed enforcement or telemetry errors</small></section>
+      </div>
+      <p className="policy-monitor-scope-note">Window-wide totals and activity; filters below narrow only the decision explorer.{loading ? ' Updating…' : ''}</p>
+      <section className="workspace-card policy-monitor-activity">
+        <div className="workspace-card-head"><div><h2>Decision activity</h2><p>{bucketLabel} volume across all monitored enforcement boundaries.</p></div><span className="status-chip">Last {periodLabel}</span></div>
+        {activity.length ? <>
+          <div className="policy-monitor-bars" role="img" aria-label={`${bucketLabel} policy decision volume. Denials, replay suppressions, clarification requirements and errors are highlighted separately.`}>
+            {activity.map((bucket) => {
+              const totalCount = Number(bucket.total) || 0
+              const denied = Number(bucket.denied) || 0
+              const suppressed = Number(bucket.suppressed) || 0
+              const requiresInput = Number(bucket.requires_input) || 0
+              const errors = Number(bucket.errors) || 0
+              const allowed = Math.max(0, totalCount - denied - suppressed - requiresInput - errors)
+              const height = Math.max(3, Math.round((totalCount / maxBucket) * 100))
+              return <div className="policy-monitor-bar-column" key={bucket.bucket} title={`${fmtDate(bucket.bucket)} · ${totalCount} decisions · ${denied} denied · ${suppressed} suppressed`}>
+                <div className="policy-monitor-bar" style={{ height: `${height}%` }}>
+                  {allowed > 0 && <span className="bar-allowed" style={{ flexGrow: allowed }} />}
+                  {denied > 0 && <span className="bar-denied" style={{ flexGrow: denied }} />}
+                  {suppressed > 0 && <span className="bar-suppressed" style={{ flexGrow: suppressed }} />}
+                  {requiresInput > 0 && <span className="bar-input" style={{ flexGrow: requiresInput }} />}
+                  {errors > 0 && <span className="bar-error" style={{ flexGrow: errors }} />}
+                </div>
+              </div>
+            })}
+          </div>
+          <div className="policy-monitor-axis"><span>{activity[0]?.bucket ? new Intl.DateTimeFormat('en-GB', bucketUnit === 'day' ? { day: '2-digit', month: 'short' } : { hour: '2-digit', minute: '2-digit' }).format(new Date(activity[0].bucket)) : '—'}</span><span>{activity.at(-1)?.bucket ? new Intl.DateTimeFormat('en-GB', bucketUnit === 'day' ? { day: '2-digit', month: 'short' } : { hour: '2-digit', minute: '2-digit' }).format(new Date(activity.at(-1).bucket)) : '—'}</span></div>
+          <div className="policy-monitor-legend"><span><i className="bar-allowed"/>Allowed</span><span><i className="bar-denied"/>Denied</span><span><i className="bar-suppressed"/>Suppressed</span><span><i className="bar-input"/>Needs input</span><span><i className="bar-error"/>Error</span></div>
+        </> : <div className="empty-state"><p>No policy decisions recorded in this period yet.</p></div>}
+      </section>
+      <section className="workspace-card policy-monitor-events">
+        <div className="workspace-card-head"><div><h2>Decision explorer</h2><p>Inspect normalized decisions and follow their trace, turn and workflow correlations.</p></div></div>
+        <div className="policy-monitor-filters">
+          <label>Period<select value={String(filters.hours)} onChange={(event) => onFilterChange({ ...filters, hours: Number(event.target.value) })}><option value="24">Last 24 hours</option><option value="168">Last 7 days</option></select></label>
+          <label>Outcome<select value={filters.outcome} onChange={(event) => onFilterChange({ ...filters, outcome: event.target.value })}><option value="">All outcomes</option><option value="ALLOWED">Allowed</option><option value="DENIED">Denied</option><option value="SUPPRESSED">Suppressed</option><option value="REQUIRES_INPUT">Requires input</option><option value="ERROR">Error</option></select></label>
+          <label>Decision point<select value={filters.decision_point} onChange={(event) => onFilterChange({ ...filters, decision_point: event.target.value })}><option value="">All decision points</option>{(data?.decision_points || []).map((point) => <option value={point} key={point}>{point}</option>)}</select></label>
+        </div>
+        {data?.events?.length ? <div className="data-table-wrap"><table className="data-table policy-monitor-table"><thead><tr><th>Outcome</th><th>Decision point / policy</th><th>Requested action</th><th>Reason</th><th>Owner</th><th>Time</th></tr></thead><tbody>
+          {data.events.map((event) => <tr key={event.decision_id}>
+            <td><span className={`policy-outcome-chip ${String(event.outcome).toLowerCase()}`}>{event.outcome}</span></td>
+            <td><strong>{event.decision_point}</strong><small>{event.policy_id} · v{event.policy_version}</small></td>
+            <td>{event.requested_action}</td>
+            <td><code>{event.reason_code}</code></td>
+            <td>{event.actor}</td>
+            <td>{fmtDate(event.occurred_at)}<small>{[event.trace_id && `trace ${event.trace_id}`, event.thread_id && `thread ${event.thread_id}`, event.turn_id && `turn ${event.turn_id}`, event.workflow_id && `workflow ${event.workflow_id}`].filter(Boolean).join(' · ') || 'No correlation ID supplied'}</small></td>
+          </tr>)}
+        </tbody></table></div> : <div className="empty-state"><p>No matching policy decisions. Try a different filter or refresh the monitor.</p></div>}
+        <div className="audit-pagination"><span>{total ? `Showing ${page * pageSize + 1}–${Math.min((page + 1) * pageSize, total)} of ${total} decisions` : '0 decisions'}</span><div><button type="button" className="secondary-button" onClick={() => onPageChange(Math.max(0, page - 1))} disabled={page === 0}>Previous</button><strong>Page {page + 1} of {pageCount}</strong><button type="button" className="secondary-button" onClick={() => onPageChange(Math.min(pageCount - 1, page + 1))} disabled={page >= pageCount - 1}>Next</button></div></div>
+      </section>
+      <div className="info-strip workspace-disclosure"><ShieldCheck size={18}/><div><strong>Observability is not authorization</strong><p>These events describe decisions already made by existing controls. The monitor cannot approve, modify or replay a financial operation. An unexposed model action is not counted as a blocked attempt.</p></div></div>
+    </>}
+  </>
+}
+
 function ProfilePage({ profile, heroBackground, onHeroBackgroundChange, heroBannerVisible, onHeroBannerVisibilityChange, uiSettings, onUiSettingsChange, onProfileSaved, onNotice }) {
   const [activeTab, setActiveTab] = useState('personal')
   const [form, setForm] = useState({
@@ -1322,7 +1395,7 @@ function App() {
       fontSize: ['small', 'standard', 'large'].includes(next.fontSize) ? next.fontSize : 'standard',
       density: ['comfortable', 'compact'].includes(next.density) ? next.density : 'comfortable',
       theme: ['black', 'navy', 'modern-white', 'silver'].includes(next.theme) ? next.theme : 'navy',
-      defaultWorkspace: ['Overview', 'Accounts', 'Payments', 'Loans', 'Cards', 'Contacts', 'Activity', 'Academy', 'Knowledge', 'AI assistant', 'Controls & audit'].includes(next.defaultWorkspace) ? next.defaultWorkspace : 'Overview',
+      defaultWorkspace: ['Overview', 'Accounts', 'Payments', 'Loans', 'Cards', 'Contacts', 'Activity', 'Academy', 'Knowledge', 'AI assistant', 'Controls & audit', 'Policy monitor'].includes(next.defaultWorkspace) ? next.defaultWorkspace : 'Overview',
       reducedMotion: next.reducedMotion === true,
     }
     setUiSettings(safe)
@@ -1343,6 +1416,12 @@ function App() {
   const [paymentsPage, setPaymentsPage] = useState(0)
   const [activityPage, setActivityPage] = useState(0)
   const [auditVerification, setAuditVerification] = useState(null)
+  const [policyMonitorData, setPolicyMonitorData] = useState(null)
+  const [policyMonitorError, setPolicyMonitorError] = useState('')
+  const [policyMonitorLoading, setPolicyMonitorLoading] = useState(false)
+  const [policyMonitorFilters, setPolicyMonitorFilters] = useState({ hours: 24, outcome: '', decision_point: '' })
+  const [policyMonitorPage, setPolicyMonitorPage] = useState(0)
+  const policyMonitorRequestRef = useRef(0)
   const [activeNav, setActiveNav] = useState(() => {
     const params = new URLSearchParams(window.location.search)
     return resolveWorkspace(params.get('workspace')) || readUiSettings().defaultWorkspace
@@ -1357,6 +1436,38 @@ function App() {
   const [commandId, setCommandId] = useState(null)
   const [apiError, setApiError] = useState('')
   const [mobileNav, setMobileNav] = useState(false)
+
+  const loadPolicyMonitor = useCallback(async (filters, page) => {
+    const requestId = policyMonitorRequestRef.current + 1
+    policyMonitorRequestRef.current = requestId
+    const safePage = Math.max(0, page)
+    const query = new URLSearchParams({ hours: String(filters.hours || 24), limit: '25', offset: String(safePage * 25) })
+    if (filters.outcome) query.set('outcome', filters.outcome)
+    if (filters.decision_point) query.set('decision_point', filters.decision_point)
+    setPolicyMonitorLoading(true)
+    setPolicyMonitorError('')
+    try {
+      const data = await api(`/api/policy-decisions?${query.toString()}`)
+      if (policyMonitorRequestRef.current !== requestId) return
+      setPolicyMonitorData(data)
+    } catch (error) {
+      if (policyMonitorRequestRef.current !== requestId) return
+      setPolicyMonitorData(null)
+      setPolicyMonitorError(error.message)
+    } finally {
+      if (policyMonitorRequestRef.current === requestId) setPolicyMonitorLoading(false)
+    }
+  }, [])
+
+  function changePolicyMonitorFilters(nextFilters) {
+    setPolicyMonitorFilters(nextFilters)
+    setPolicyMonitorPage(0)
+  }
+
+  useEffect(() => {
+    if (activeNav !== 'Policy monitor') return
+    void loadPolicyMonitor(policyMonitorFilters, policyMonitorPage)
+  }, [activeNav, policyMonitorFilters, policyMonitorPage, loadPolicyMonitor])
 
   async function refresh() {
     try {
@@ -1556,7 +1667,7 @@ function App() {
       return executeFrontendCapability('frontend.workspace.navigate', args, async ({ workspace, action_id, navigation_epoch }) => (
         executeNavigationOnce(navigationActionReceiptsRef.current, action_id, async () => {
           const destination = resolveWorkspace(workspace)
-          if (!destination) return { status: 'rejected', reason: `Unsupported workspace '${workspace}'. Available pages are Overview, Accounts, Payments, Loans, Cards, Contacts, Activity, Academy, Knowledge, AI assistant, and Controls & audit.`, action_id }
+          if (!destination) return { status: 'rejected', reason: `Unsupported workspace '${workspace}'. Available pages are Overview, Accounts, Payments, Loans, Cards, Contacts, Activity, Academy, Knowledge, AI assistant, Controls & audit, and Policy monitor.`, action_id }
           const navigated = runtime?.navigate?.(destination, { source: 'agent', expectedEpoch: navigation_epoch })
           if (navigated !== true) return { status: 'rejected', reason: 'The customer changed workspace after this navigation was proposed, or the destination is unavailable. Their current page has been kept.', action_id }
           return { status: 'opened', workspace: destination, action_id }
@@ -1688,6 +1799,8 @@ function App() {
     content = <AssistantPage agent={agent} isReady={isReady} copilotkit={copilotkit}/>
   } else if (activeNav === 'Controls & audit') {
     content = <ControlsPage events={auditEvents} verification={auditVerification} total={auditTotal} page={auditPage} onPageChange={changeAuditPage} onRefresh={refresh} />
+  } else if (activeNav === 'Policy monitor') {
+    content = <PolicyMonitorPage data={policyMonitorData} error={policyMonitorError} loading={policyMonitorLoading} filters={policyMonitorFilters} onFilterChange={changePolicyMonitorFilters} page={policyMonitorPage} onPageChange={setPolicyMonitorPage} onRefresh={() => loadPolicyMonitor(policyMonitorFilters, policyMonitorPage)} />
   } else {
     content = <section className="workspace-card" role="alert"><h2>Workspace unavailable</h2><p>This destination is not part of ORAIflow. Return to Overview or choose a workspace from the navigation.</p><button className="secondary-button" onClick={() => navigate('Overview')}>Return to Overview</button></section>
   }
@@ -1716,6 +1829,7 @@ function App() {
         <NavItem icon={BookOpen} label="Knowledge" active={activeNav === 'Knowledge'} onClick={() => navClick('Knowledge')} />
         <NavItem icon={MessageCircle} label="AI assistant" active={activeNav === 'AI assistant'} onClick={() => navClick('AI assistant')} badge="AI" />
         <NavItem icon={ShieldCheck} label="Controls & audit" active={activeNav === 'Controls & audit'} onClick={() => navClick('Controls & audit')} />
+        <NavItem icon={Activity} label="Policy monitor" active={activeNav === 'Policy monitor'} onClick={() => navClick('Policy monitor')} />
       </nav>
       <div className="sidebar-spacer" />
       <div className="env-card"><div className="env-top"><span className="env-led" /> LOCAL ENVIRONMENT</div><strong>Sandbox is isolated</strong><p>All accounts and payments use synthetic data.</p><div className="env-footer"><LockKeyhole size={13} /> No live payment rails</div></div>

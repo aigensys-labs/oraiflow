@@ -21,3 +21,10 @@ def test_demo_profile_edit_capability_is_explicit_and_separate_from_identity(mon
     require_capability(identity, "profile:update")
     assert identity.subject == "user-001"
     assert identity.tenant_id == "tenant-demo"
+
+
+def test_local_demo_identity_has_explicit_policy_monitor_read_capability():
+    from shared.identity import current_demo_identity
+
+    identity = current_demo_identity()
+    require_capability(identity, "policy_monitor:read")

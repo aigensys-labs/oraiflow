@@ -15,6 +15,7 @@ from services.agent_runtime.interpretation import (
     with_required_interpretation_assessment,
 )
 from shared.data_policy import redact_for_model
+from shared.policy_decisions import emit_agent_policy_decision, reason_code as policy_reason_code
 from shared.contracts.registry import (
     ContractViolation,
     capability_by_name,
@@ -90,6 +91,15 @@ async def execute_read_capability(
             ",".join(sorted(payload)),
             ",".join(unexpected_fields),
         )
+        await asyncio.to_thread(
+            emit_agent_policy_decision,
+            decision_point="occf.capability_input_validation",
+            policy_id="occf.capability_input_contract",
+            requested_action=capability_id,
+            outcome="DENIED",
+            reason_code="INVALID_INPUT_SCHEMA",
+            trace_id=trace_id if trace_id != "-" else None,
+        )
         envelope = create_result_envelope(
             capability_id,
             "INVALID_INPUT",
@@ -125,6 +135,15 @@ async def execute_read_capability(
                 trace_id,
                 capability_id,
             )
+            await asyncio.to_thread(
+                emit_agent_policy_decision,
+                decision_point="occf.capability_execution",
+                policy_id="occf.capability_execution_policy",
+                requested_action=capability_id,
+                outcome="ERROR",
+                reason_code="MCP_TOOL_EXECUTION_FAILED",
+                trace_id=trace_id if trace_id != "-" else None,
+            )
             envelope = create_result_envelope(
                 capability_id,
                 "REJECTED",
@@ -149,6 +168,15 @@ async def execute_read_capability(
                 if delay_ms:
                     await asyncio.sleep(int(delay_ms) / 1000)
                 continue
+            await asyncio.to_thread(
+                emit_agent_policy_decision,
+                decision_point="occf.capability_execution",
+                policy_id="occf.capability_execution_policy",
+                requested_action=capability_id,
+                outcome="ERROR",
+                reason_code=policy_reason_code(last_error_type, "MCP_UNAVAILABLE"),
+                trace_id=trace_id if trace_id != "-" else None,
+            )
             envelope = create_result_envelope(
                 capability_id,
                 "UNAVAILABLE",
@@ -175,6 +203,15 @@ async def execute_read_capability(
                 capability_id,
                 error_code,
             )
+            await asyncio.to_thread(
+                emit_agent_policy_decision,
+                decision_point="occf.connector_output_validation",
+                policy_id="occf.connector_output_contract",
+                requested_action=capability_id,
+                outcome="DENIED",
+                reason_code=error_code,
+                trace_id=trace_id if trace_id != "-" else None,
+            )
             envelope = create_result_envelope(
                 capability_id,
                 "INVALID_RESPONSE",
@@ -188,6 +225,15 @@ async def execute_read_capability(
                 "reason=INVALID_CONNECTOR_ENVELOPE",
                 trace_id,
                 capability_id,
+            )
+            await asyncio.to_thread(
+                emit_agent_policy_decision,
+                decision_point="occf.connector_output_validation",
+                policy_id="occf.connector_output_contract",
+                requested_action=capability_id,
+                outcome="DENIED",
+                reason_code="INVALID_CONNECTOR_ENVELOPE",
+                trace_id=trace_id if trace_id != "-" else None,
             )
             envelope = create_result_envelope(
                 capability_id,
@@ -220,6 +266,19 @@ async def execute_read_capability(
             continue
 
         if provider_outcome in {"SUCCESS", "EMPTY", "PARTIAL"}:
+            await asyncio.to_thread(
+                emit_agent_policy_decision,
+                decision_point="occf.capability_execution",
+                policy_id="occf.capability_execution_policy",
+                requested_action=capability_id,
+                outcome="ALLOWED",
+                reason_code={
+                    "SUCCESS": "READ_COMPLETED",
+                    "EMPTY": "READ_COMPLETED_EMPTY",
+                    "PARTIAL": "READ_COMPLETED_PARTIAL",
+                }[provider_outcome],
+                trace_id=trace_id if trace_id != "-" else None,
+            )
             evidence = dict(provider_envelope["evidence"])
             evidence["provider_trace_id"] = provider_envelope["trace_id"]
             evidence["trace_id"] = trace_id
@@ -231,6 +290,18 @@ async def execute_read_capability(
                 trace_id=trace_id,
             )
         else:
+            await asyncio.to_thread(
+                emit_agent_policy_decision,
+                decision_point="occf.capability_result",
+                policy_id="occf.capability_result_policy",
+                requested_action=capability_id,
+                outcome=("ERROR" if provider_outcome == "UNAVAILABLE" else "DENIED"),
+                reason_code=policy_reason_code(
+                    provider_error.get("code") or f"PROVIDER_{provider_outcome}",
+                    "PROVIDER_RESULT_REJECTED",
+                ),
+                trace_id=trace_id if trace_id != "-" else None,
+            )
             envelope = create_result_envelope(
                 capability_id,
                 provider_outcome,

@@ -40,6 +40,10 @@ def current_demo_identity() -> IdentityContext:
                 "payments:confirm",
                 "payments:read",
                 "audit:read",
+                # The single local demo identity can inspect the synthetic policy
+                # monitor. Production deployments must replace this with a real
+                # administrator role from the verified identity provider.
+                "policy_monitor:read",
             }
         ),
     )

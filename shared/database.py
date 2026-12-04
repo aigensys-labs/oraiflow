@@ -175,6 +175,42 @@ def ensure_runtime_schema() -> None:
                 "CREATE INDEX IF NOT EXISTS idx_contacts_owner_name ON contacts(owner_id, tenant_id, normalized_name)"
             )
         )
+        # Operational policy telemetry is intentionally separate from the
+        # hash-linked financial audit trail. It is tenant-scoped and stores
+        # normalized decision metadata only, never raw prompts or payment data.
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS policy_decision_events (
+                decision_id UUID PRIMARY KEY,
+                tenant_id TEXT NOT NULL,
+                occurred_at TIMESTAMPTZ NOT NULL,
+                decision_point TEXT NOT NULL,
+                policy_id TEXT NOT NULL,
+                policy_version TEXT NOT NULL DEFAULT '1',
+                actor TEXT NOT NULL,
+                requested_action TEXT NOT NULL,
+                outcome TEXT NOT NULL CHECK (outcome IN (
+                    'ALLOWED','DENIED','SUPPRESSED','REQUIRES_INPUT','ERROR'
+                )),
+                reason_code TEXT NOT NULL,
+                trace_id TEXT,
+                thread_id TEXT,
+                turn_id TEXT,
+                workflow_id TEXT,
+                ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS idx_policy_decisions_tenant_time
+                ON policy_decision_events(tenant_id, occurred_at DESC)
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS idx_policy_decisions_tenant_outcome_time
+                ON policy_decision_events(tenant_id, outcome, occurred_at DESC)
+        """))
+        conn.execute(text("""
+            CREATE INDEX IF NOT EXISTS idx_policy_decisions_tenant_policy_time
+                ON policy_decision_events(tenant_id, decision_point, occurred_at DESC)
+        """))
         conn.execute(text("""
             CREATE TABLE IF NOT EXISTS demo_loans (
                 loan_id TEXT PRIMARY KEY,

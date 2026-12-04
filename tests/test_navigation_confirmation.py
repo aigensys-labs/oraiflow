@@ -110,6 +110,9 @@ def test_resource_show_and_list_requests_resolve_to_the_registered_workspace():
         "take me to contacts": "Contacts",
         "show me audit": "Controls & audit",
         "take me to audit": "Controls & audit",
+        "show policy monitor": "Policy monitor",
+        "take me to policy monitoring": "Policy monitor",
+        "open decision monitoring": "Policy monitor",
         "show my recent transactions": "Activity",
         "show me my accounts": "Accounts",
     }

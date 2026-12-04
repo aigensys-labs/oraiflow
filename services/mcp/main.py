@@ -675,7 +675,12 @@ async def lifespan(app: FastAPI):
         yield
 
 
-app = FastAPI(title="ORAIflow MCP Banking Capabilities", version=__version__, lifespan=lifespan)
+app = FastAPI(
+    title="ORAIflow MCP Banking Capabilities",
+    version=__version__,
+    lifespan=lifespan,
+    telemetry={"logs": False},
+)
 
 
 @app.middleware("http")

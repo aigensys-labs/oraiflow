@@ -11,7 +11,7 @@ import json
 import hmac
 from decimal import Decimal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 import httpx
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,8 +32,16 @@ from shared.contracts.registry import (
     validate_kernel_input,
     validate_kernel_output,
 )
+from shared.policy_decisions import (
+    PolicyDecisionEvent,
+    build_policy_decision_event,
+    persist_policy_decision,
+)
 
 logger = logging.getLogger("oraiflow.api")
+INTERNAL_AGENT_TOKEN = os.getenv(
+    "AGENT_RUNTIME_INTERNAL_TOKEN", "local-agent-runtime-token-change-me"
+)
 POLICY_VERSION = os.getenv("DEMO_POLICY_VERSION", "demo-transfer-policy-v1")
 PREVIEW_TTL_MINUTES = max(1, min(int(os.getenv("PREVIEW_TTL_MINUTES", "5")), 30))
 
@@ -51,6 +59,7 @@ app = FastAPI(
     description="Local fintech reference API. Synthetic financial data only.",
     version=__version__,
     lifespan=lifespan,
+    telemetry={"logs": False},
 )
 app.add_middleware(
     CORSMiddleware,
@@ -111,21 +120,118 @@ def _require(capability: str):
     return identity
 
 
+def _persist_policy_decision_best_effort(
+    identity,
+    *,
+    decision_point: str,
+    policy_id: str,
+    requested_action: str,
+    outcome: str,
+    reason_code: str,
+    workflow_id: str | None = None,
+    event: PolicyDecisionEvent | None = None,
+) -> None:
+    """Record an API-owned decision without changing the banking operation outcome."""
+    try:
+        normalized = event or build_policy_decision_event(
+            decision_point=decision_point,
+            policy_id=policy_id,
+            policy_version=POLICY_VERSION,
+            requested_action=requested_action,
+            outcome=outcome,
+            reason_code=reason_code,
+            workflow_id=workflow_id,
+        )
+        with get_engine().begin() as conn:
+            persist_policy_decision(
+                conn,
+                tenant_id=identity.tenant_id,
+                actor="banking_kernel",
+                event=normalized,
+            )
+    except Exception as exc:  # Telemetry is deliberately fail-open.
+        logger.warning(
+            "policy_decision_persistence_failed decision_point=%s reason=%s error=%s",
+            decision_point,
+            reason_code,
+            type(exc).__name__,
+        )
+
+
+def _persist_policy_decision_on_connection_best_effort(
+    conn,
+    identity,
+    *,
+    decision_point: str,
+    policy_id: str,
+    requested_action: str,
+    outcome: str,
+    reason_code: str,
+    workflow_id: str | None = None,
+) -> None:
+    """Persist telemetry in a savepoint so telemetry failure cannot abort a payment step."""
+    try:
+        event = build_policy_decision_event(
+            decision_point=decision_point,
+            policy_id=policy_id,
+            policy_version=POLICY_VERSION,
+            requested_action=requested_action,
+            outcome=outcome,
+            reason_code=reason_code,
+            workflow_id=workflow_id,
+        )
+        with conn.begin_nested():
+            persist_policy_decision(
+                conn,
+                tenant_id=identity.tenant_id,
+                actor="banking_kernel",
+                event=event,
+            )
+    except Exception as exc:  # A failed observation must not change authorization or execution.
+        logger.warning(
+            "policy_decision_persistence_failed decision_point=%s reason=%s error=%s",
+            decision_point,
+            reason_code,
+            type(exc).__name__,
+        )
+
+
 def _require_kernel_operation(operation_id: str):
-    """Enforce the capability declared by a Banking Kernel operation contract."""
+    """Enforce and observe the capability declared by a Banking Kernel operation contract."""
     operation = get_kernel_operation(operation_id)
     if (
         operation.get("authority") != "banking_kernel"
         or operation.get("agent_callable") is not False
     ):
         raise RuntimeError(f"Invalid Banking Kernel authority declaration: {operation_id}")
-    return _require(operation["required_capability"])
+    identity = current_demo_identity()
+    try:
+        require_capability(identity, operation["required_capability"])
+    except PermissionError as exc:
+        _persist_policy_decision_best_effort(
+            identity,
+            decision_point="banking_kernel.authorization",
+            policy_id="banking_kernel.operation_capability",
+            requested_action=operation_id,
+            outcome="DENIED",
+            reason_code="CAPABILITY_NOT_PERMITTED",
+        )
+        raise HTTPException(status_code=403, detail="Capability not permitted") from exc
+    return identity
 
 
 def _validate_kernel_request(operation_id: str, payload: dict) -> None:
     try:
         validate_kernel_input(operation_id, payload)
     except ContractViolation as exc:
+        _persist_policy_decision_best_effort(
+            current_demo_identity(),
+            decision_point="banking_kernel.input_validation",
+            policy_id="occf.kernel_operation_input_contract",
+            requested_action=operation_id,
+            outcome="DENIED",
+            reason_code="INVALID_INPUT_SCHEMA",
+        )
         raise HTTPException(
             status_code=422, detail="Request does not match the declared banking operation contract"
         ) from exc
@@ -137,6 +243,14 @@ def _validate_kernel_response(operation_id: str, payload: dict) -> dict:
         return payload
     except ContractViolation as exc:
         logger.exception("kernel_response_contract_violation operation=%s", operation_id)
+        _persist_policy_decision_best_effort(
+            current_demo_identity(),
+            decision_point="banking_kernel.output_validation",
+            policy_id="occf.kernel_operation_output_contract",
+            requested_action=operation_id,
+            outcome="ERROR",
+            reason_code="INVALID_OUTPUT_SCHEMA",
+        )
         raise HTTPException(
             status_code=500,
             detail="The Banking Kernel returned a response that failed its declared contract",
@@ -285,6 +399,143 @@ def _public_preview(transfer: dict, preview_id: str, digest: str, expires_at: da
 async def healthz():
     """Report API process and dependency health."""
     return {"status": "ok", "service": "api", "version": __version__}
+
+
+@app.post("/internal/policy-decisions")
+async def ingest_agent_policy_decision(payload: PolicyDecisionEvent, request: Request):
+    """Accept normalized telemetry from the authenticated Agent Runtime only."""
+    supplied = request.headers.get("authorization", "")
+    if not INTERNAL_AGENT_TOKEN or not hmac.compare_digest(
+        supplied, f"Bearer {INTERNAL_AGENT_TOKEN}"
+    ):
+        raise HTTPException(status_code=401, detail="Unauthorized internal policy-event caller")
+    identity = current_demo_identity()
+    try:
+        with get_engine().begin() as conn:
+            inserted = persist_policy_decision(
+                conn,
+                tenant_id=identity.tenant_id,
+                actor="agent_runtime",
+                event=payload,
+            )
+    except Exception as exc:
+        logger.exception("policy_decision_ingest_failed error=%s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503, detail="Policy decision telemetry is temporarily unavailable"
+        ) from exc
+    return {"accepted": True, "duplicate": not inserted, "decision_id": str(payload.decision_id)}
+
+
+@app.get("/api/policy-decisions")
+async def list_policy_decisions(
+    hours: int = Query(default=24, ge=1, le=168),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    outcome: str | None = Query(default=None, max_length=24),
+    decision_point: str | None = Query(default=None, max_length=100),
+):
+    """Return tenant-scoped operational policy telemetry for the admin monitor."""
+    identity = _require("policy_monitor:read")
+    allowed_outcomes = {"ALLOWED", "DENIED", "SUPPRESSED", "REQUIRES_INPUT", "ERROR"}
+    safe_outcome = outcome.strip().upper() if outcome else None
+    if safe_outcome and safe_outcome not in allowed_outcomes:
+        raise HTTPException(status_code=422, detail="Unsupported policy decision outcome filter")
+    safe_point = decision_point.strip() if decision_point else None
+    if safe_point and not all(char.isalnum() or char in "._-" for char in safe_point):
+        raise HTTPException(status_code=422, detail="Invalid policy decision point filter")
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    bucket_unit = "hour" if hours <= 24 else "day"
+    bucket_expression = f"date_trunc('{bucket_unit}', occurred_at)"
+    clauses = ["tenant_id=:tenant", "occurred_at >= :since"]
+    params = {"tenant": identity.tenant_id, "since": since, "limit": limit, "offset": offset}
+    if safe_outcome:
+        clauses.append("outcome=:outcome")
+        params["outcome"] = safe_outcome
+    if safe_point:
+        clauses.append("decision_point=:decision_point")
+        params["decision_point"] = safe_point
+    where_sql = " AND ".join(clauses)
+    with get_engine().connect() as conn:
+        summary_row = (
+            conn.execute(
+                text("""
+            SELECT count(*) AS total,
+                   count(*) FILTER (WHERE outcome='ALLOWED') AS allowed,
+                   count(*) FILTER (WHERE outcome='DENIED') AS denied,
+                   count(*) FILTER (WHERE outcome='SUPPRESSED') AS suppressed,
+                   count(*) FILTER (WHERE outcome='REQUIRES_INPUT') AS requires_input,
+                   count(*) FILTER (WHERE outcome='ERROR') AS errors
+              FROM policy_decision_events
+             WHERE tenant_id=:tenant AND occurred_at >= :since
+        """),
+                {"tenant": identity.tenant_id, "since": since},
+            )
+            .mappings()
+            .one()
+        )
+        total = conn.execute(
+            text(f"SELECT count(*) FROM policy_decision_events WHERE {where_sql}"), params
+        ).scalar_one()
+        rows = (
+            conn.execute(
+                text(f"""
+            SELECT decision_id, occurred_at, decision_point, policy_id, policy_version,
+                   actor, requested_action, outcome, reason_code, trace_id,
+                   thread_id, turn_id, workflow_id
+              FROM policy_decision_events
+             WHERE {where_sql}
+             ORDER BY occurred_at DESC, decision_id DESC
+             LIMIT :limit OFFSET :offset
+        """),
+                params,
+            )
+            .mappings()
+            .all()
+        )
+        activity = (
+            conn.execute(
+                text(f"""
+            SELECT {bucket_expression} AS bucket,
+                   count(*) AS total,
+                   count(*) FILTER (WHERE outcome='DENIED') AS denied,
+                   count(*) FILTER (WHERE outcome='SUPPRESSED') AS suppressed,
+                   count(*) FILTER (WHERE outcome='REQUIRES_INPUT') AS requires_input,
+                   count(*) FILTER (WHERE outcome='ERROR') AS errors
+              FROM policy_decision_events
+             WHERE tenant_id=:tenant AND occurred_at >= :since
+             GROUP BY {bucket_expression}
+             ORDER BY bucket
+        """),
+                {"tenant": identity.tenant_id, "since": since},
+            )
+            .mappings()
+            .all()
+        )
+        points = (
+            conn.execute(
+                text("""
+            SELECT DISTINCT decision_point FROM policy_decision_events
+             WHERE tenant_id=:tenant AND occurred_at >= :since
+             ORDER BY decision_point
+        """),
+                {"tenant": identity.tenant_id, "since": since},
+            )
+            .scalars()
+            .all()
+        )
+    return jsonable_encoder(
+        {
+            "hours": hours,
+            "bucket_unit": bucket_unit,
+            "summary": {key: int(value or 0) for key, value in dict(summary_row).items()},
+            "events": [dict(row) for row in rows],
+            "total": int(total),
+            "limit": limit,
+            "offset": offset,
+            "decision_points": list(points),
+            "activity": [dict(row) for row in activity],
+        }
+    )
 
 
 @app.get("/api/config")
@@ -883,13 +1134,40 @@ async def transfer_preview(payload: TransferPreviewRequest):
                 },
                 identity.tenant_id,
             )
+            _persist_policy_decision_on_connection_best_effort(
+                conn,
+                identity,
+                decision_point="banking.transfer.preview",
+                policy_id="transfer.demo_guardrails",
+                requested_action="kernel.transfer.preview",
+                outcome="ALLOWED",
+                reason_code="PREVIEW_CREATED",
+                workflow_id=preview_id,
+            )
         return _validate_kernel_response(
             "kernel.transfer.preview", _public_preview(transfer, preview_id, digest, expires_at)
         )
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code < 500:
+            _persist_policy_decision_best_effort(
+                identity,
+                decision_point="banking.transfer.preview",
+                policy_id="transfer.demo_guardrails",
+                requested_action="kernel.transfer.preview",
+                outcome="DENIED",
+                reason_code=f"HTTP_{exc.status_code}_TRANSFER_PREVIEW_REJECTED",
+            )
         raise
     except Exception as exc:
         logger.exception("Transfer preview persistence failed: %s", type(exc).__name__)
+        _persist_policy_decision_best_effort(
+            identity,
+            decision_point="banking.transfer.preview",
+            policy_id="transfer.demo_guardrails",
+            requested_action="kernel.transfer.preview",
+            outcome="ERROR",
+            reason_code="TRANSFER_PREVIEW_INTERNAL_ERROR",
+        )
         raise HTTPException(
             status_code=500, detail="The transfer preview could not be saved. Check the API logs."
         )
@@ -901,10 +1179,37 @@ async def create_transfer(payload: TransferConfirmRequest):
     identity = _require_kernel_operation("kernel.transfer.confirm")
     _validate_kernel_request("kernel.transfer.confirm", payload.model_dump())
     if not payload.customer_confirmed:
+        _persist_policy_decision_best_effort(
+            identity,
+            decision_point="banking.transfer.confirmation",
+            policy_id="transfer.customer_approval",
+            requested_action="kernel.transfer.confirm",
+            outcome="DENIED",
+            reason_code="CUSTOMER_CONFIRMATION_MISSING",
+            workflow_id=payload.preview_id,
+        )
         raise HTTPException(status_code=400, detail="Customer confirmation is required")
     if os.getenv("DEMO_SCA_APPROVED", "true").lower() != "true":
+        _persist_policy_decision_best_effort(
+            identity,
+            decision_point="banking.transfer.confirmation",
+            policy_id="transfer.customer_approval",
+            requested_action="kernel.transfer.confirm",
+            outcome="DENIED",
+            reason_code="DEMO_SCA_DISABLED",
+            workflow_id=payload.preview_id,
+        )
         raise HTTPException(status_code=403, detail="Demo SCA is disabled in this environment")
     if not hmac.compare_digest(payload.sca_code, os.getenv("DEMO_SCA_CODE", "123456")):
+        _persist_policy_decision_best_effort(
+            identity,
+            decision_point="banking.transfer.confirmation",
+            policy_id="transfer.customer_approval",
+            requested_action="kernel.transfer.confirm",
+            outcome="DENIED",
+            reason_code="SCA_CHALLENGE_REJECTED",
+            workflow_id=payload.preview_id,
+        )
         raise HTTPException(status_code=403, detail="Demo SCA challenge was not accepted")
 
     try:
@@ -1122,9 +1427,29 @@ async def create_transfer(payload: TransferConfirmRequest):
                 """),
                     {"command_id": command_id, "preview_id": payload.preview_id},
                 )
+                _persist_policy_decision_on_connection_best_effort(
+                    conn,
+                    identity,
+                    decision_point="banking.transfer.confirmation",
+                    policy_id="transfer.customer_approval",
+                    requested_action="kernel.transfer.confirm",
+                    outcome="ALLOWED",
+                    reason_code="CUSTOMER_APPROVAL_ACCEPTED",
+                    workflow_id=command_id,
+                )
                 status = "PENDING"
                 workflow_id = None
                 replay = False
+        if replay:
+            _persist_policy_decision_best_effort(
+                identity,
+                decision_point="banking.transfer.confirmation",
+                policy_id="transfer.command_idempotency",
+                requested_action="kernel.transfer.confirm",
+                outcome="SUPPRESSED",
+                reason_code="IDEMPOTENT_COMMAND_REPLAY",
+                workflow_id=command_id,
+            )
         response = {
             "command_id": command_id,
             "workflow_id": workflow_id,
@@ -1134,10 +1459,29 @@ async def create_transfer(payload: TransferConfirmRequest):
             "demo": True,
         }
         return _validate_kernel_response("kernel.transfer.confirm", response)
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code < 500:
+            _persist_policy_decision_best_effort(
+                identity,
+                decision_point="banking.transfer.confirmation",
+                policy_id="transfer.customer_approval",
+                requested_action="kernel.transfer.confirm",
+                outcome="DENIED",
+                reason_code=f"HTTP_{exc.status_code}_CONFIRMATION_REJECTED",
+                workflow_id=payload.preview_id,
+            )
         raise
     except Exception as exc:
         logger.exception("Could not persist transfer command: %s", type(exc).__name__)
+        _persist_policy_decision_best_effort(
+            identity,
+            decision_point="banking.transfer.confirmation",
+            policy_id="transfer.customer_approval",
+            requested_action="kernel.transfer.confirm",
+            outcome="ERROR",
+            reason_code="TRANSFER_CONFIRMATION_INTERNAL_ERROR",
+            workflow_id=payload.preview_id,
+        )
         raise HTTPException(
             status_code=500,
             detail="The transfer could not be recorded in the local ledger. Check the API logs.",

@@ -170,6 +170,7 @@ from services.agent_runtime.navigation import (
     navigation_clarification_context_receipt,
 )
 from shared.data_policy import redact_for_model
+from shared.policy_decisions import emit_agent_policy_decision
 from shared.conversation_resolution import (
     context_candidate_payload,
     resolve_conversation_context,
@@ -783,12 +784,32 @@ def _validate_transfer_draft_has_unique_contact(
         return None
     args = draft_call.get("args", {})
     context = context if isinstance(context, dict) else {}
+    turn_message = next(
+        (item for item in reversed(list(messages or [])) if message_type(item) == "human"), None
+    )
+    turn_message_id = (
+        str(message_value(turn_message, "id", "") or "") if turn_message is not None else ""
+    )
+
+    def record_decision(outcome: str, reason: str) -> None:
+        emit_agent_policy_decision(
+            decision_point="transfer.draft_validation",
+            policy_id="transfer.draft_preconditions",
+            requested_action="frontend.transfer.prepare_draft",
+            outcome=outcome,
+            reason_code=reason,
+            trace_id=current_trace_id(),
+            turn_id=turn_message_id or None,
+            workflow_id=args.get("workflow_id"),
+        )
+
     accounts = [item for item in context.get("accounts", []) if isinstance(item, dict)]
     source = next(
         (item for item in accounts if item.get("account_id") == args.get("from_account_id")), None
     )
     currency = str(args.get("currency", "")).upper()
     if not source or str(source.get("currency", "")).upper() != currency:
+        record_decision("REQUIRES_INPUT", "SOURCE_ACCOUNT_SELECTION_REQUIRED")
         return AIMessage(
             content="Please choose an available source account in Accounts or Activity that uses the requested currency. I won't select an account on your behalf. No transfer draft has been opened."
         )
@@ -802,26 +823,31 @@ def _validate_transfer_draft_has_unique_contact(
         for item in accounts
     )
     if selected_id and selected_id != args.get("from_account_id") and not explicitly_named_source:
+        record_decision("REQUIRES_INPUT", "SOURCE_ACCOUNT_CONTEXT_MISMATCH")
         return AIMessage(
             content="The proposed source account differs from the account currently selected in the workspace. Select the intended account or name it explicitly in your request, then try again. No transfer draft has been opened."
         )
     if not selected_id and not explicitly_named_source:
         eligible = [item for item in accounts if str(item.get("currency", "")).upper() == currency]
         if len(eligible) != 1 or eligible[0].get("account_id") != args.get("from_account_id"):
+            record_decision("REQUIRES_INPUT", "SOURCE_ACCOUNT_SELECTION_REQUIRED")
             return AIMessage(
                 content="Which source account should I use? Please select one in Accounts or Activity, then repeat the transfer request. I won't default to the first account. No transfer draft has been opened."
             )
 
     seen, candidates = _contact_search_candidates_for_turn(messages)
     if not seen:
+        record_decision("REQUIRES_INPUT", "RECIPIENT_VERIFICATION_REQUIRED")
         return AIMessage(
             content="I need to verify the recipient against your saved Contacts before opening a transfer draft. No draft has been opened."
         )
     if not candidates:
+        record_decision("REQUIRES_INPUT", "SAVED_RECIPIENT_NOT_FOUND")
         return AIMessage(
             content="I couldn't find an active saved contact matching that recipient. Please check Contacts. No transfer draft has been opened."
         )
     if len(candidates) > 1:
+        record_decision("REQUIRES_INPUT", "AMBIGUOUS_SAVED_RECIPIENT")
         pending = build_transfer_workflow(
             {
                 "slots": {"amount": args.get("amount", ""), "currency": args.get("currency", "")},
@@ -837,6 +863,7 @@ def _validate_transfer_draft_has_unique_contact(
     if args.get("beneficiary_contact_id") != selected.get("contact_id") or _normalise_contract_name(
         args.get("beneficiary", "")
     ) != _normalise_contract_name(selected.get("full_name", "")):
+        record_decision("DENIED", "VERIFIED_RECIPIENT_MISMATCH")
         return AIMessage(
             content="The recipient details did not match the uniquely verified saved contact. Please try again; no transfer draft was opened."
         )
@@ -2628,7 +2655,24 @@ def _prepare_transfer_draft_action(
         (item for item in (verified_accounts or []) if item.get("account_id") == account_id), None
     )
     currency = str(workflow.get("currency", "")).upper()
+    replay_state = state or {"messages": [], "thread_id": ""}
+    thread_key, turn_key = _transfer_replay_scope(replay_state, turn_id)
+
+    def record_decision(outcome: str, reason: str) -> None:
+        emit_agent_policy_decision(
+            decision_point="transfer.draft_preparation",
+            policy_id="transfer.draft_preconditions",
+            requested_action="frontend.transfer.prepare_draft",
+            outcome=outcome,
+            reason_code=reason,
+            trace_id=current_trace_id(),
+            thread_id=thread_key or None,
+            turn_id=turn_key or None,
+            workflow_id=workflow.get("workflow_id"),
+        )
+
     if "prepare_transfer_draft" not in actions:
+        record_decision("DENIED", "FRONTEND_ACTION_NOT_AVAILABLE")
         workflow = dict(workflow)
         workflow["stage"] = "DRAFT_REJECTED"
         return _workflow_message(
@@ -2638,6 +2682,7 @@ def _prepare_transfer_draft_action(
     if not contact_context or _normalise_contract_name(
         contact_context.get("full_name")
     ) != _normalise_contract_name(contact.get("full_name")):
+        record_decision("DENIED", "SAVED_CONTACT_VALIDATION_FAILED")
         workflow = dict(workflow)
         workflow["stage"] = "DRAFT_REJECTED"
         return _workflow_message(
@@ -2649,6 +2694,7 @@ def _prepare_transfer_draft_action(
         or str(source_context.get("currency", "")).upper() != currency
         or str(source_context.get("status", "ACTIVE")).upper() != "ACTIVE"
     ):
+        record_decision("DENIED", "SOURCE_ACCOUNT_VALIDATION_FAILED")
         workflow = dict(workflow)
         workflow["stage"] = "DRAFT_REJECTED"
         return _workflow_message(
@@ -2656,15 +2702,15 @@ def _prepare_transfer_draft_action(
             workflow,
         )
     if str(contact.get("currency", "")).upper() != currency:
+        record_decision("DENIED", "RECIPIENT_CURRENCY_MISMATCH")
         workflow = dict(workflow)
         workflow["stage"] = "DRAFT_REJECTED"
         return _workflow_message(
             "The saved recipient’s account currency does not match the transfer currency. No draft was opened.",
             workflow,
         )
-    replay_state = state or {"messages": [], "thread_id": ""}
-    thread_key, turn_key = _transfer_replay_scope(replay_state, turn_id)
     if not thread_key or not turn_key:
+        record_decision("DENIED", "CONVERSATION_IDENTITY_MISSING")
         rejected = dict(workflow)
         rejected["stage"] = "DRAFT_REJECTED"
         return _workflow_message(
@@ -2690,6 +2736,7 @@ def _prepare_transfer_draft_action(
         logger.warning(
             "transfer_draft_action_rejected trace_id=%s reason=INPUT_CONTRACT", current_trace_id()
         )
+        record_decision("DENIED", "INVALID_FRONTEND_ACTION_SCHEMA")
         return _workflow_message(
             "I couldn’t safely prepare this transfer draft. No draft was opened.", marked
         )
@@ -2714,6 +2761,7 @@ def _prepare_transfer_draft_action(
             marked.get("action_id", ""),
             existing.get("status", "unknown"),
         )
+        record_decision("SUPPRESSED", "DRAFT_RESERVATION_ALREADY_EXISTS")
         return _transfer_replay_response(
             existing,
             context,
@@ -2730,6 +2778,7 @@ def _prepare_transfer_draft_action(
         marked.get("workflow_id", ""),
         marked.get("action_id", ""),
     )
+    record_decision("ALLOWED", "DRAFT_ACTION_RESERVED")
     return message
 
 
@@ -2759,6 +2808,17 @@ def _start_explicit_transfer_workflow(
             same_turn_record.get("workflow_id", ""),
             same_turn_record.get("status", "unknown"),
         )
+        emit_agent_policy_decision(
+            decision_point="transfer.draft_replay_guard",
+            policy_id="transfer.one_active_draft",
+            requested_action="frontend.transfer.prepare_draft",
+            outcome="SUPPRESSED",
+            reason_code="SAME_TURN_REPLAY",
+            trace_id=current_trace_id(),
+            thread_id=thread_id or None,
+            turn_id=replay_turn_id or None,
+            workflow_id=same_turn_record.get("workflow_id"),
+        )
         return _transfer_replay_response(same_turn_record, context, messages)
 
     # Do not let an open draft block unrelated questions. First establish that
@@ -2773,6 +2833,15 @@ def _start_explicit_transfer_workflow(
         logger.error(
             "transfer_start_rejected trace_id=%s reason=CONVERSATION_ID_MISSING",
             current_trace_id(),
+        )
+        emit_agent_policy_decision(
+            decision_point="transfer.draft_admission",
+            policy_id="transfer.conversation_identity",
+            requested_action="frontend.transfer.prepare_draft",
+            outcome="DENIED",
+            reason_code="CONVERSATION_ID_MISSING",
+            trace_id=current_trace_id(),
+            turn_id=replay_turn_id or None,
         )
         return _transfer_blocked_message(
             "I couldn't establish a stable conversation identity for this transfer. "
@@ -2793,6 +2862,17 @@ def _start_explicit_transfer_workflow(
                 replay_turn_id,
                 active_record.get("workflow_id", ""),
                 active_record.get("status", "unknown"),
+            )
+            emit_agent_policy_decision(
+                decision_point="transfer.draft_admission",
+                policy_id="transfer.one_active_draft",
+                requested_action="frontend.transfer.prepare_draft",
+                outcome="SUPPRESSED",
+                reason_code="ACTIVE_DRAFT_EXISTS",
+                trace_id=current_trace_id(),
+                thread_id=thread_id or None,
+                turn_id=replay_turn_id or None,
+                workflow_id=active_record.get("workflow_id"),
             )
             return _transfer_replay_response(
                 active_record,
@@ -3154,6 +3234,17 @@ def _handle_transfer_workflow(
             replay_turn_id,
             stored_request.get("workflow_id", ""),
             stored_request.get("status", "unknown"),
+        )
+        emit_agent_policy_decision(
+            decision_point="transfer.draft_replay_guard",
+            policy_id="transfer.one_active_draft",
+            requested_action="frontend.transfer.prepare_draft",
+            outcome="SUPPRESSED",
+            reason_code="ACTIVE_OR_TERMINAL_DRAFT_REPLAY",
+            trace_id=current_trace_id(),
+            thread_id=thread_id or None,
+            turn_id=replay_turn_id or None,
+            workflow_id=stored_request.get("workflow_id"),
         )
         return _transfer_replay_response(stored_request, context, list(messages))
     try:

@@ -23,6 +23,7 @@ from services.agent_runtime.agent import (
     _pending_semantic_tasks,
     _recent_resolved_transaction_context,
     _resolve_interpreted_conversation_context,
+    _validate_transfer_draft_has_unique_contact,
 )
 from shared.contracts.registry import create_result_envelope, get_registry, parse_result_envelope
 from shared.financial_health import calculate_recorded_financial_health
@@ -652,6 +653,61 @@ def test_model_cannot_open_transfer_without_a_current_turn_contact_search():
     )
     assert not result.tool_calls
     assert "verify the recipient" in result.content
+
+
+@pytest.mark.parametrize(
+    ("contact_result", "expected_reason"),
+    [
+        (None, "RECIPIENT_VERIFICATION_REQUIRED"),
+        ([], "SAVED_RECIPIENT_NOT_FOUND"),
+        (CONTACTS, "AMBIGUOUS_SAVED_RECIPIENT"),
+    ],
+)
+def test_transfer_contact_clarifications_emit_policy_decision(
+    monkeypatch, contact_result, expected_reason
+):
+    import services.agent_runtime.agent as agent_module
+
+    recorded = []
+    monkeypatch.setattr(
+        agent_module,
+        "emit_agent_policy_decision",
+        lambda **event: recorded.append(event),
+    )
+    request = HumanMessage(content="Send 50 EUR to John", id="transfer-contact-turn")
+    messages = [request]
+    if contact_result is not None:
+        messages.append(
+            _trusted_tool_message("search_contacts", contact_result, "contact-search-policy")
+        )
+    proposed = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "name": "prepare_transfer_draft",
+                "args": {
+                    "beneficiary": "John Carter",
+                    "beneficiary_contact_id": "ct-john-carter",
+                    "amount": "50",
+                    "currency": "EUR",
+                    "from_account_id": "acc-001",
+                    "workflow_id": "workflow-policy-contact",
+                },
+                "id": "transfer-policy-contact",
+                "type": "tool_call",
+            }
+        ],
+    )
+
+    result = _validate_transfer_draft_has_unique_contact(proposed, messages, _contact_context())
+
+    assert result is not None
+    assert not result.tool_calls
+    assert len(recorded) == 1
+    assert recorded[0]["decision_point"] == "transfer.draft_validation"
+    assert recorded[0]["outcome"] == "REQUIRES_INPUT"
+    assert recorded[0]["reason_code"] == expected_reason
+    assert recorded[0]["turn_id"] == "transfer-contact-turn"
 
 
 def test_model_cannot_choose_between_duplicate_contacts_without_clarification():

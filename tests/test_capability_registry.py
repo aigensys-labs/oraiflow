@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_registry_is_loadable_and_every_declared_schema_is_valid():
     registry = get_registry()
-    assert registry["registry_version"] == "1.5.32"
+    assert registry["registry_version"] == "1.5.33"
     assert len(registry["capabilities"]) == 11
     assert len(registry["intents"]) == 17
     assert len(registry["presentations"]) == 3
@@ -542,11 +542,13 @@ def test_workspace_navigation_contract_accepts_optional_runtime_action_id():
 def test_registry_has_versioned_workspace_academy_and_turn_outcome_contracts():
     registry = get_registry()
     policy = registry["application_policy"]
-    assert policy["workspace_catalogue_version"] == "1.1.0"
+    assert policy["workspace_catalogue_version"] == "1.2.0"
     assert policy["academy_catalogue_version"] == "1.2.1"
     assert policy["turn_outcome_contract_version"] == "1.2.0"
     assert set(policy["workspaces"]) == set(policy["navigation"]["pages"])
-    assert {"Loans", "Academy", "Payments", "Controls & audit"} <= set(policy["workspaces"])
+    assert {"Loans", "Academy", "Payments", "Controls & audit", "Policy monitor"} <= set(
+        policy["workspaces"]
+    )
     assert len({topic["topic_id"] for topic in policy["academy_topics"]}) == len(
         policy["academy_topics"]
     )

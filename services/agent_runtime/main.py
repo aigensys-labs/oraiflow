@@ -59,6 +59,7 @@ app = FastAPI(
     description="Internal conversation and LangGraph runtime. No financial write capabilities.",
     version=__version__,
     lifespan=lifespan,
+    telemetry={"logs": False},
 )
 
 

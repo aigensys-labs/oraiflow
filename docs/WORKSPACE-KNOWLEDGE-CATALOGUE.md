@@ -1,4 +1,4 @@
-# Workspace Knowledge Catalogue 1.1.0
+# Workspace Knowledge Catalogue 1.2.0
 
 ## Contract ownership
 
@@ -20,7 +20,7 @@ A read/list request uses a registered data capability only when the page contrac
 
 ## Registered workspaces
 
-The current catalogue contains Overview, Accounts, Payments, Loans, Cards, Contacts, Activity, Academy, Knowledge, AI assistant and Controls & audit. Each entry has a purpose, customer value, feature list and limitations. Academy is the conversation-first learning surface; Knowledge is the browse-first, long-form reference library. Both share the authored content in `shared/knowledge/catalogue.json`.
+The current catalogue contains Overview, Accounts, Payments, Loans, Cards, Contacts, Activity, Academy, Knowledge, AI assistant, Controls & audit and Policy monitor. Each entry has a purpose, customer value, feature list and limitations. Academy is the conversation-first learning surface; Knowledge is the browse-first, long-form reference library. Policy monitor is an operational view of normalized enforcement decisions, distinct from the tamper-evident financial audit trail.
 
 Loans are separate from Payments and deposit Accounts. A loan is a liability, never spendable balance or a transfer source. The Overview can surface its summary, while the dedicated Loans workspace contains its illustrative terms/schedule.
 

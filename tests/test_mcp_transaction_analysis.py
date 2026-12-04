@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import importlib
+import inspect
 import sys
 import types
 from contextlib import asynccontextmanager
@@ -29,6 +30,8 @@ def _load_mcp_module(monkeypatch):
         def streamable_http_app(self):
             from fastapi import FastAPI
 
+            if "telemetry" in inspect.signature(FastAPI).parameters:
+                return FastAPI(telemetry={"logs": False})
             return FastAPI()
 
     package = types.ModuleType("mcp")

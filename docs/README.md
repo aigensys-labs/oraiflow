@@ -1,6 +1,6 @@
 # ORAIflow documentation
 
-**OCCF registry:** `1.5.32`
+**OCCF registry:** `1.5.33`
 
 This index is the entry point for the stable documentation shipped with the source repository. The root [README](../README.md) introduces the project and local startup.
 
@@ -27,11 +27,14 @@ This index is the entry point for the stable documentation shipped with the sour
 - [Synthetic Demo Data Assumptions](DEMO-DATA-ASSUMPTIONS.md) — sample data coverage and what it does not prove.
 
 ## Operations, security and development
+- [Release Notes v0.7.41](RELEASE-NOTES-v0.7.41.md) — Policy Monitor automatically loads on workspace entry.
+- [Release Notes v0.7.40](RELEASE-NOTES-v0.7.40.md) — FastAPI/OpenTelemetry startup compatibility hotfix.
 
 - [Zero-to-hero local guide](ZERO-TO-HERO.md) — setup, provider connection, smoke tests and troubleshooting.
 - [Configuration](CONFIGURATION.md) — environment variables, service settings and persistence.
 - [Security Boundaries](SECURITY-BOUNDARIES.md) — simulated controls, authority boundaries and prerequisites for real integration.
 - [Audit Trail](AUDIT-TRAIL.md) — append-only event evidence, integer minor-unit storage and customer-readable formatting.
+- [Policy Monitor](POLICY-MONITOR.md) — operational enforcement telemetry, decision events and correlation boundaries.
 - [Security Policy](../SECURITY.md) — private vulnerability reporting and sensitive configuration rules.
 - [Contributing](../CONTRIBUTING.md) — change ownership, validation and pull request expectations.
 - [Developer Tools](DEVELOPER-TOOLS.md) — logs, Inspector, timing and diagnostic routes.
@@ -40,3 +43,4 @@ This index is the entry point for the stable documentation shipped with the sour
 ## Important product boundary
 
 ORAIflow is a self-hosted reference implementation built around synthetic demo identity, records, credentials, SCA and a local ledger. It is not a bank, a regulated payment product or a production-ready financial service. Model interpretation, financial-data authority and consequential command authorization remain separate responsibilities; a component being present in source or a unit test passing does not establish live institutional readiness.
+

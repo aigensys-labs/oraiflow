@@ -21,6 +21,7 @@ from shared.contracts.registry import (
     validate_result_envelope,
 )
 from shared.pending_task import message_type, message_value
+from shared.policy_decisions import emit_agent_policy_decision, reason_code as policy_reason_code
 
 logger = logging.getLogger("oraiflow.agent_runtime.capability_results")
 _MONTH_ABBREVIATIONS = (
@@ -159,6 +160,14 @@ def _reject(
         reason,
         outcome or "unknown",
         error_code or "unknown",
+    )
+    emit_agent_policy_decision(
+        decision_point="occf.result_validation",
+        policy_id="occf.capability_result_contract",
+        requested_action=capability_id,
+        outcome="DENIED",
+        reason_code=policy_reason_code(reason, "INVALID_RESULT"),
+        trace_id=trace_id if trace_id != "-" else None,
     )
     return True, None, reason, outcome, error_code
 
