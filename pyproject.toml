@@ -1,6 +1,6 @@
 [project]
 name = "oraiflow"
-version = "0.7.29"
+version = "0.7.41"
 description = "Synthetic-data reference framework for agent-assisted financial workflows."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -22,7 +22,7 @@ classifiers = [
   "Topic :: Software Development :: Libraries :: Application Frameworks",
 ]
 dependencies = [
-  "fastapi>=0.115,<1",
+  "fastapi>=0.142,<1",
   "uvicorn[standard]>=0.34,<1",
   "pydantic>=2.10,<3",
   "pydantic-settings>=2.7,<3",
