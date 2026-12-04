@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -11,6 +13,23 @@ from shared.policy_decisions import (
     emit_agent_policy_decision,
     persist_policy_decision,
 )
+
+
+@contextmanager
+def _capture_policy_decision_logger(caplog):
+    """Capture the service logger directly, independent of stdout routing."""
+    logger = logging.getLogger("oraiflow.agent_runtime.policy_decisions")
+    previous_level = logger.level
+    previous_propagate = logger.propagate
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    logger.addHandler(caplog.handler)
+    try:
+        yield
+    finally:
+        logger.removeHandler(caplog.handler)
+        logger.setLevel(previous_level)
+        logger.propagate = previous_propagate
 
 
 def _event(**overrides):
@@ -111,30 +130,32 @@ def test_agent_event_delivery_is_fail_open(monkeypatch, caplog):
         raise httpx.ConnectError("API unavailable")
 
     monkeypatch.setattr(module.httpx, "post", fail_delivery)
-    decision_id = emit_agent_policy_decision(
-        decision_point="occf.result_validation",
-        policy_id="occf.capability_result_contract",
-        requested_action="banking.transactions.analyze",
-        outcome="DENIED",
-        reason_code="INVALID_DATA_SCHEMA",
-        trace_id="trace-456",
-    )
+    with _capture_policy_decision_logger(caplog):
+        decision_id = emit_agent_policy_decision(
+            decision_point="occf.result_validation",
+            policy_id="occf.capability_result_contract",
+            requested_action="banking.transactions.analyze",
+            outcome="DENIED",
+            reason_code="INVALID_DATA_SCHEMA",
+            trace_id="trace-456",
+        )
 
     assert UUID(decision_id)
+    assert "policy_decision_event" in caplog.text
     assert "policy_decision_delivery_failed" in caplog.text
 
 
 def test_agent_event_without_sink_is_logged_without_network_delivery(monkeypatch, caplog):
-    caplog.set_level("INFO", logger="oraiflow.agent_runtime.policy_decisions")
     monkeypatch.delenv("POLICY_DECISION_INGEST_URL", raising=False)
-    decision_id = emit_agent_policy_decision(
-        decision_point="transfer.draft_replay_guard",
-        policy_id="transfer.one_active_draft",
-        requested_action="frontend.transfer.prepare_draft",
-        outcome="SUPPRESSED",
-        reason_code="SAME_TURN_REPLAY",
-        trace_id="trace-789",
-    )
+    with _capture_policy_decision_logger(caplog):
+        decision_id = emit_agent_policy_decision(
+            decision_point="transfer.draft_replay_guard",
+            policy_id="transfer.one_active_draft",
+            requested_action="frontend.transfer.prepare_draft",
+            outcome="SUPPRESSED",
+            reason_code="SAME_TURN_REPLAY",
+            trace_id="trace-789",
+        )
     assert UUID(decision_id)
     assert "policy_decision_event" in caplog.text
 
@@ -500,13 +521,14 @@ def test_api_telemetry_savepoint_failure_does_not_change_business_path(caplog):
 
 def test_invalid_telemetry_does_not_escape_emitter_or_change_operation(monkeypatch, caplog):
     monkeypatch.delenv("POLICY_DECISION_INGEST_URL", raising=False)
-    decision_id = emit_agent_policy_decision(
-        decision_point="transfer.draft_replay_guard",
-        policy_id="transfer.one_active_draft",
-        requested_action="frontend.transfer.prepare_draft",
-        outcome="DENIED",
-        reason_code="not a stable reason code",
-    )
+    with _capture_policy_decision_logger(caplog):
+        decision_id = emit_agent_policy_decision(
+            decision_point="transfer.draft_replay_guard",
+            policy_id="transfer.one_active_draft",
+            requested_action="frontend.transfer.prepare_draft",
+            outcome="DENIED",
+            reason_code="not a stable reason code",
+        )
     assert decision_id == ""
     assert "policy_decision_event_invalid" in caplog.text
 

@@ -144,3 +144,24 @@ def test_financial_analysis_documentation_matches_registered_event_and_period_co
     assert "inflows" in flow_docs and "outflows" in flow_docs
     assert "before any capability" in flow_docs.casefold()
     assert "customer-authored" in transaction_docs.casefold()
+
+
+def test_policy_monitor_is_a_first_class_operational_capability_in_public_docs():
+    index = (ROOT / "docs/README.md").read_text(encoding="utf-8")
+    guide = (ROOT / "docs/POLICY-MONITOR.md").read_text(encoding="utf-8")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    architecture = (ROOT / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
+    security = (ROOT / "docs/SECURITY-BOUNDARIES.md").read_text(encoding="utf-8")
+    audit = (ROOT / "docs/AUDIT-TRAIL.md").read_text(encoding="utf-8")
+
+    assert "[Policy Monitor and operational observability](POLICY-MONITOR.md)" in index
+    assert "INTELLIGENCE → Policy monitor" in guide
+    assert "REQUIRES_INPUT" in guide and "SUPPRESSED" in guide
+    assert "filters narrow the event rows, not the window-wide summary cards or chart" in guide
+    assert "policy_monitor:read" in guide
+    assert "hypothetical blocked attempt" in guide
+    assert "Policy monitor under INTELLIGENCE" in architecture
+    assert "Policy Monitor for selected normalized enforcement decisions" in security
+    assert "separately by [Policy Monitor](POLICY-MONITOR.md)" in audit
+    assert "[Policy Monitor](docs/POLICY-MONITOR.md)" in readme
+    assert not list((ROOT / "docs").glob("RELEASE-NOTES-*.md"))

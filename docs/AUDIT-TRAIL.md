@@ -21,4 +21,4 @@ This is presentation-only. It does not change the database, event JSON, event di
 
 ## Integrity boundary
 
-The audit trail is append-only and hash-linked inside the local synthetic demo database. It is tamper-evident application evidence, not independent WORM storage, external anchoring or legal evidence. Formatting a value in the UI is not a change to the signed/hash-linked payload.
+The audit trail is append-only and hash-linked inside the local synthetic demo database. It is tamper-evident application evidence, not independent WORM storage, external anchoring or legal evidence. Operational enforcement observations are recorded separately by [Policy Monitor](POLICY-MONITOR.md); they are not part of this hash chain. Formatting a value in the UI is not a change to the signed/hash-linked payload.

@@ -65,7 +65,7 @@ ORAIflow is a local/self-hosted reference implementation using fictional custome
 | Workflow platform | Local Temporal dev server; history under container `/tmp` | Production Temporal deployment, TLS/auth, durable persistence, HA, backups and operational runbooks |
 | Data protection | Basic minimization/redaction and explicit cloud-provider opt-in | Data classification, complete DLP strategy, key management, encryption, provider due diligence, residency and access monitoring |
 | Secrets | Local `.env`, static service tokens and optional public CA trust | Secret manager/workload identity, key rotation, revocation, audit and least privilege |
-| Observability | Container logs and health probes | Distributed traces, metrics, alerting, log redaction, SLOs and incident procedures |
+| Observability | Container logs, health probes and Policy Monitor for selected normalized enforcement decisions | Complete event coverage, distributed traces/metrics, alerting, centralized redaction, retention/export, SLOs and incident procedures |
 
 ## Never do this with the demo
 

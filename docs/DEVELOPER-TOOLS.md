@@ -85,7 +85,7 @@ npm run dev
 
 Then open the development URL printed by Vite (normally http://localhost:5173). Keep Inspector restricted to a local development environment because it may expose conversation content and AG-UI events.
 
-CopilotKit Intelligence (threads, analytics and hosted dashboard capabilities) is a separate service/deployment. It is not included in this repository's Copilot Runtime container.
+CopilotKit Intelligence (hosted thread analytics and dashboard capabilities) is a separate service/deployment. It is unrelated to ORAIflow's in-app **INTELLIGENCE** navigation group, which includes Academy, Knowledge, the AI assistant and ORAIflow's own [Policy Monitor](POLICY-MONITOR.md). CopilotKit Intelligence is not included in this repository's Copilot Runtime container.
 
 ## Assistant lifecycle, capability contracts and run latency
 
